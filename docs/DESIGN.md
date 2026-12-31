@@ -275,6 +275,16 @@ Being light, fast and easy is what Shaku competes on. Where fast and light confl
 - Packages carry the licences of all that is linked in. `scripts/licenses.py` writes them anew for each package, as a list kept by hand would soon be wrong.
   It stops at a licence that is not known to go with GPL-3.0, and CI runs it on each system. About Shaku opens the list; a program built without a package has none.
 
+### Releases (`.github/workflows/release.yml`)
+
+A pull request that raises the version starts a release: `version` in `Cargo.toml`, then `cargo check` for `Cargo.lock` and
+`python3 scripts/icon.py banner > docs/banner.svg`. Once it is merged, GitHub tests again, makes the packages and puts them into a draft.
+
+- So nothing gets out that was not reviewed and tested, and the tag, which is made on publishing, always agrees with the version.
+- A person opens the packages and publishes the draft. No test sees whether the window opens on a computer of somebody else.
+- Published files are never replaced, as Homebrew and others keep their checksums. A mistake gets a new version.
+- The program for Windows contains the C library, so it is a single file that starts on a new Windows.
+
 ### The clean screen
 
 People mostly use the window to look at what an AI has drawn, so the drawing gets 86% of a window of 1440x900, instead of 53% with all panels.

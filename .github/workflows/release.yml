@@ -1,0 +1,169 @@
+name: Release
+
+# Makes the packages and a draft with them when the version in Cargo.toml changes on main. Nobody but the owner sees a
+# draft. Publishing it is left to a person, who has opened the packages, and is what makes the tag.
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+  # For the first version, and to try again.
+  workflow_dispatch:
+  # Only tries the packages, without a draft.
+  pull_request:
+    paths: [.github/workflows/release.yml, scripts/bundle-macos.sh, scripts/licenses.py]
+
+permissions:
+  contents: read
+
+# With a name of its own: ci.yml, when called from here, would take that of this workflow and stop it.
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      go: ${{ steps.version.outputs.go }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          REF: ${{ github.ref }}
+        run: |
+          read_version() { sed -n 's/^version *= *"\(.*\)"/\1/p' | head -1; }
+          version=$(read_version < Cargo.toml)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a version: $version"; exit 1; }
+          go=true
+          if [ "$EVENT" = push ] && [ "$(git show "$BEFORE:Cargo.toml" | read_version)" = "$version" ]; then
+            go=false
+          fi
+          if [ "$EVENT" != pull_request ] && [ $go = true ]; then
+            [ "$REF" = refs/heads/main ] || { echo "::error::Releases are made from main"; exit 1; }
+            if git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
+              echo "::error::v$version has been published. Raise the version instead."
+              exit 1
+            fi
+          fi
+          echo "version $version, packages: $go"
+          printf 'version=%s\ngo=%s\n' "$version" "$go" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: version
+    if: needs.version.outputs.go == 'true' && github.event_name != 'pull_request'
+    uses: ./.github/workflows/ci.yml
+
+  macos:
+    needs: version
+    if: needs.version.outputs.go == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: scripts/bundle-macos.sh
+      - name: Try it
+        run: |
+          app=target/Shaku.app
+          [ "$($app/Contents/MacOS/shaku --version)" = "shaku ${{ needs.version.outputs.version }}" ]
+          $app/Contents/MacOS/shaku run examples/motor-starter.txt -o "$RUNNER_TEMP/try.pdf"
+          [ -s "$RUNNER_TEMP/try.pdf" ]
+          [ -s $app/Contents/Resources/licenses.txt ]
+          codesign --verify --strict $app
+          [ "$(lipo -archs $app/Contents/MacOS/shaku)" = arm64 ]
+      # Not `zip`, which loses what the signature is about.
+      - run: ditto -c -k --keepParent target/Shaku.app "shaku-${{ needs.version.outputs.version }}-macos-arm64.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: shaku-*.zip
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    if: needs.version.outputs.go == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      # Or it asks for a DLL that a new Windows does not have.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: cargo build --locked -p shaku --profile dist
+      - run: |
+          mkdir Shaku
+          cp target/dist/shaku.exe Shaku/
+          python3 scripts/licenses.py Shaku/licenses.txt
+      - name: Try it
+        run: |
+          [ "$(Shaku/shaku.exe --version | tr -d '\r')" = "shaku ${{ needs.version.outputs.version }}" ]
+          Shaku/shaku.exe run examples/motor-starter.txt -o "$RUNNER_TEMP/try.pdf"
+          [ -s "$RUNNER_TEMP/try.pdf" ]
+          # See "Light and fast" in docs/DESIGN.md.
+          [ "$(wc -c < Shaku/shaku.exe)" -le 20000000 ]
+          if grep -qai 'vcruntime[0-9_]*\.dll' Shaku/shaku.exe; then echo "::error::Needs the DLL of Visual C++"; exit 1; fi
+      - run: 7z a -tzip "shaku-${{ needs.version.outputs.version }}-windows-x64.zip" Shaku
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: shaku-*.zip
+          if-no-files-found: error
+
+  draft:
+    needs: [version, test, macos, windows]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The only job that may write. It runs nothing from the repository.
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - run: |
+          sha256sum shaku-*.zip | tee SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          | System | File |
+          |---|---|
+          | macOS 11 or later, Apple silicon | `…-macos-arm64.zip` |
+          | Windows 10 or later, 64-bit | `…-windows-x64.zip` |
+
+          Unpack the file and open Shaku. The program is not signed yet, so the system asks the first time:
+
+          - **macOS**: try to open it, then go to System Settings → Privacy & Security and choose Open Anyway
+          - **Windows**: choose More info → Run anyway
+
+          Shaku is at an early stage. Keep a copy of drawings that matter before you open them.
+          NOTES
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null); then
+            # From an earlier try. What was written into it stays.
+            [ "$draft" = true ] || { echo "::error::$TAG has been published"; exit 1; }
+            gh release edit "$TAG" --target "$GITHUB_SHA"
+            gh release upload "$TAG" shaku-*.zip SHA256SUMS.txt --clobber
+          else
+            early=$([[ $TAG == v0.* ]] && echo --prerelease || true)
+            gh release create "$TAG" --draft $early --target "$GITHUB_SHA" --title "Shaku ${TAG#v}" --notes-file notes.md --generate-notes shaku-*.zip SHA256SUMS.txt
+          fi
+          echo "Open the packages, then publish: https://github.com/$GH_REPO/releases" >> "$GITHUB_STEP_SUMMARY"
