@@ -1345,6 +1345,49 @@ fn check_as_a_command() {
     assert!(said(&run("LINE 0,0 50,0\nLINE 0,0 50,0\nCHECK"), "Drawn twice in the same place: #2"));
 }
 
+#[test]
+fn dimensions_say_what_they_measure() {
+    let told = |s: &str| -> Vec<(String, Vec<Id>)> {
+        let v = check::check(&run(s).doc).into_iter().map(|p| (p.english(), p.ids));
+        v.filter(|p| p.0.contains("but measures") || p.0.contains("add up to")).collect()
+    };
+    let one = |text: &str| told(&format!("DIMLINEAR 0,0 3000,0 100,-1000\nDIMEDIT N \"{text}\" L _"));
+    let v = one("2500");
+    assert!(v.len() == 1 && v[0].1 == [1] && v[0].0.ends_with("says 2500, but measures 3000"), "{v:?}");
+    // One short is wrong. So is a zero too few, but metres on a drawing in millimetres are not.
+    for t in ["2999", "300", "3,100", "φ2500"] {
+        assert_eq!(one(t).len(), 1, "{t}");
+    }
+    for t in ["3000", "3,000", "3000.0", "3", "3-1000", "<>", "<> or less", "W"] {
+        assert_eq!(one(t), [], "{t}");
+    }
+    // Drawn twice as large as it is, which the style knows.
+    let half = |text: &str| {
+        let mut d = run("DIMLINEAR 0,0 3000,0 100,-1000").doc;
+        let mut e = Entity::clone(d.get(1).expect("the dimension"));
+        let Kind::Dimension(x) = &mut e.kind else { panic!() };
+        (x.style.factor, x.text) = (0.5, Some(text.into()));
+        d.replace(1, e);
+        check::check(&d).iter().filter(|p| p.english().contains("but measures 1500")).count()
+    };
+    assert_eq!((half("1500"), half("3000")), (0, 1));
+
+    // Thirds of 1000: 333.33 three times. Whoever writes one as 333.34 has mended it.
+    let thirds = "DIMLINEAR 0,0 {1000/3},0 100,-10\nDIMLINEAR {1000/3},0 {2000/3},0 400,-10\nDIMLINEAR {2000/3},0 1000,0 700,-10\nDIMLINEAR 0,0 1000,0 100,-20";
+    let v = told(thirds);
+    assert!(v.len() == 1 && v[0].1 == [1, 2, 3, 4] && v[0].0 == "Dimensions #1-3 add up to 999.99, but #4 over the same length says 1000", "{v:?}");
+    assert_eq!(told(&format!("{thirds}\nDIMEDIT N \"333.34\" #2 _")), []);
+    // Upright, from right to left, and one level only: 500 + 500 is right.
+    let up = "DIMLINEAR 0,1000 0,{2000/3} -10,900\nDIMLINEAR 0,{2000/3} 0,{1000/3} -10,500\nDIMLINEAR 0,{1000/3} 0,0 -10,100\nDIMLINEAR 0,0 0,500 -20,100\nDIMLINEAR 0,500 0,1000 -20,700\nDIMLINEAR 0,0 0,1000 -30,100";
+    assert_eq!(told(up), []);
+    assert_eq!(told(&up.replace("-30,100", "-12,100")).len(), 1);
+    assert_eq!(told("DIMSTYLE P 8 _\nDIMLINEAR 0,0 {1e10/3},0 100,-10\nDIMLINEAR {1e10/3},0 1e10,0 5e9,-10\nDIMLINEAR 0,0 1e10,0 100,-20"), []);
+    // A part that is wrong is told once, and a gap makes no sum.
+    let v = told("DIMLINEAR 0,0 400,0 100,-10\nDIMLINEAR 400,0 1000,0 500,-10\nDIMLINEAR 0,0 1000,0 100,-20\nDIMEDIT N \"500\" #2 _");
+    assert!(v.len() == 1 && v[0].1 == [2], "{v:?}");
+    assert_eq!(told("DIMLINEAR 0,0 400,0 100,-10\nDIMLINEAR 500,0 1000,0 600,-10\nDIMLINEAR 0,0 1000,0 100,-20"), []);
+}
+
 /// How the right command is found, in English. Japanese is in its own test, as the language holds for the whole program.
 #[test]
 fn a_few_letters_find_the_command() {
