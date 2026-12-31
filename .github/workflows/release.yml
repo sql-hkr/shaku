@@ -74,6 +74,7 @@ jobs:
       - run: scripts/bundle-macos.sh
       - name: Try it
         run: |
+          set -x # The last line tells which one failed.
           app=target/Shaku.app
           [ "$($app/Contents/MacOS/shaku --version)" = "shaku ${{ needs.version.outputs.version }}" ]
           $app/Contents/MacOS/shaku run examples/motor-starter.txt -o "$RUNNER_TEMP/try.pdf"
@@ -108,18 +109,24 @@ jobs:
           python3 scripts/licenses.py Shaku/licenses.txt
       - name: Try it
         run: |
-          [ "$(Shaku/shaku.exe --version | tr -d '\r')" = "shaku ${{ needs.version.outputs.version }}" ]
+          stop() { echo "::error::$1"; exit 1; }
+          version=$(Shaku/shaku.exe --version | tr -d '\r')
+          [ "$version" = "shaku ${{ needs.version.outputs.version }}" ] || stop "Says it is $version"
           Shaku/shaku.exe run examples/motor-starter.txt -o "$RUNNER_TEMP/try.pdf"
-          [ -s "$RUNNER_TEMP/try.pdf" ]
-          # See "Light and fast" in docs/DESIGN.md.
-          [ "$(wc -c < Shaku/shaku.exe)" -le 20000000 ]
-          if grep -qai 'vcruntime[0-9_]*\.dll' Shaku/shaku.exe; then echo "::error::Needs the DLL of Visual C++"; exit 1; fi
+          [ -s "$RUNNER_TEMP/try.pdf" ] || stop "Wrote no PDF"
+          if grep -qai 'vcruntime[0-9_]*\.dll' Shaku/shaku.exe; then stop "Needs the DLL of Visual C++"; fi
       - run: 7z a -tzip "shaku-${{ needs.version.outputs.version }}-windows-x64.zip" Shaku
       - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: shaku-*.zip
           if-no-files-found: error
+      # Last, so that a program that is too large can be looked at. See "Light and fast" in docs/DESIGN.md.
+      - name: Is it small enough?
+        run: |
+          size=$(wc -c < Shaku/shaku.exe)
+          echo "shaku.exe has $size bytes, the package $(wc -c < shaku-*.zip)"
+          [ "$size" -le 20000000 ] || { echo "::error::shaku.exe has $size bytes, more than the 20 MB it may have"; exit 1; }
 
   draft:
     needs: [version, macos, windows]
