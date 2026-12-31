@@ -1,7 +1,8 @@
 name: Release
 
 # Makes the packages and a draft with them when the version in Cargo.toml changes on main. Nobody but the owner sees a
-# draft. Publishing it is left to a person, who has opened the packages, and is what makes the tag.
+# draft. Publishing it is left to a person, who has opened the packages, and is what makes the tag. The tests are not run
+# here, as ci.yml runs them for the same commit.
 on:
   push:
     branches: [main]
@@ -15,9 +16,8 @@ on:
 permissions:
   contents: read
 
-# With a name of its own: ci.yml, when called from here, would take that of this workflow and stop it.
 concurrency:
-  group: packages-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -61,11 +61,6 @@ jobs:
           fi
           echo "version $version, packages: $go"
           printf 'version=%s\ngo=%s\n' "$version" "$go" >> "$GITHUB_OUTPUT"
-
-  test:
-    needs: version
-    if: needs.version.outputs.go == 'true' && github.event_name != 'pull_request'
-    uses: ./.github/workflows/ci.yml
 
   macos:
     needs: version
@@ -127,7 +122,7 @@ jobs:
           if-no-files-found: error
 
   draft:
-    needs: [version, test, macos, windows]
+    needs: [version, macos, windows]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -166,4 +161,11 @@ jobs:
             early=$([[ $TAG == v0.* ]] && echo --prerelease || true)
             gh release create "$TAG" --draft $early --target "$GITHUB_SHA" --title "Shaku ${TAG#v}" --notes-file notes.md --generate-notes shaku-*.zip SHA256SUMS.txt
           fi
-          echo "Open the packages, then publish: https://github.com/$GH_REPO/releases" >> "$GITHUB_STEP_SUMMARY"
+          cat >> "$GITHUB_STEP_SUMMARY" <<SUMMARY
+          ## The draft of $TAG is ready
+
+          Before you publish it:
+
+          1. See that [all checks of this commit](https://github.com/$GH_REPO/commit/$GITHUB_SHA/checks) are green. **The draft does not wait for them.**
+          2. Open the packages in [the draft](https://github.com/$GH_REPO/releases) and look at the window.
+          SUMMARY
