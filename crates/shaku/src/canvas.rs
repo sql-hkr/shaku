@@ -1,5 +1,6 @@
 //! The drawing area: view, geometry cache, mouse handling and overlays.
 use crate::gpu::{Builder, Draw, Mesh, Paint};
+use crate::compare::Against;
 use crate::places::Place;
 use crate::scene::{Scene, bucket, options};
 use crate::theme::{Hex, Theme};
@@ -105,6 +106,8 @@ pub struct Canvas {
     scene: Scene,
     /// The selection, and what lights up on top of it.
     marked: [(Option<Marked>, Arc<Mesh>); 2],
+    /// What was, and what is instead, when comparing.
+    sides: Option<(Key, Instant, [Arc<Mesh>; 2])>,
     /// First corner of a selection box, and where the button went down.
     corner: Option<(Vec2, Pos2)>,
     grip: Option<Grip>,
@@ -140,6 +143,7 @@ impl Default for Canvas {
             left: BTreeMap::new(),
             scene: Scene::default(),
             marked: Default::default(),
+            sides: None,
             corner: None,
             grip: None,
             cursor: None,
@@ -163,6 +167,7 @@ pub struct Setup<'a> {
     pub gpu: bool,
     /// The place looked at, and its color.
     pub mark: Option<(&'a Place, Color32)>,
+    pub against: Option<&'a Against>,
 }
 
 const APERTURE: f64 = 9.0;
@@ -310,10 +315,16 @@ impl Canvas {
         let look = t.look();
         let p1 = prof::span("scene");
         let ctx = ui.ctx().clone();
-        self.scene.refresh(&s.doc, self.view.zoom, look, set.weights, move || ctx.request_repaint());
+        // What both drawings have steps back behind the differences.
+        let ground = if set.against.is_some() { Look { foreground: Rgb(t.dim.r(), t.dim.g(), t.dim.b()), mono: true, ..look } } else { look };
+        self.scene.refresh(&s.doc, self.view.zoom, ground, set.weights, move || ctx.request_repaint());
         let mut draws = self.scene.draws(1, &s.doc, &preview.hidden);
         drop(p1);
         self.pictures(&p, rect);
+        match set.against {
+            Some(a) => draws.extend(self.side_meshes(&s.doc, a, t, look).map(|m| Draw::all(2, m))),
+            None => self.sides = None,
+        }
         let p1 = prof::span("highlight");
         let selected = match preview.hidden.is_empty() {
             true => Cow::Borrowed(&s.selection),
@@ -645,6 +656,30 @@ impl Canvas {
             *m = (Some((key, ids.clone())), Arc::new(new));
         }
         m.1.clone()
+    }
+
+    /// The older objects under the newer ones, each in one color.
+    fn side_meshes(&mut self, doc: &Document, a: &Against, t: &Theme, look: Look) -> [Arc<Mesh>; 2] {
+        let key = Key { revision: doc.revision(), space: doc.space(), bucket: bucket(self.view.zoom), look };
+        if let Some((k, at, m)) = &self.sides
+            && *k == key && *at == a.at
+        {
+            return m.clone();
+        }
+        let [old, new] = a.sides(doc.space());
+        let center = self.view.center;
+        let make = |d: &Document, ids: &BTreeSet<Id>, c: Hex| {
+            let all: Vec<(Id, &Entity)> = ids.iter().filter_map(|i| Some((*i, &**d.lookup(*i)?.1))).collect();
+            Arc::new(mesh(d, &all, &options(key.bucket), || {
+                let mut b = Builder::new(center, look);
+                (b.weights, b.extra) = (false, 1.0);
+                b.paint = Some(Rgb(c.r(), c.g(), c.b()));
+                b
+            }))
+        };
+        let m = [make(&a.with.old, &old, t.error), make(&a.with.new, &new, t.ok)];
+        self.sides = Some((key, a.at, m.clone()));
+        m
     }
 
     // ---- painting -----------------------------------------------------------------------

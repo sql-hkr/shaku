@@ -1,5 +1,6 @@
 //! Geometry, drawing model and editing operations. No I/O and no GUI.
 pub mod boundary;
+pub mod compare;
 pub mod curve;
 pub mod dimension;
 pub mod document;

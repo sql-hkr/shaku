@@ -1,5 +1,6 @@
 //! Everything around the engine that needs no window.
 pub mod cli;
+pub mod compare;
 pub mod connect;
 pub mod files;
 pub mod licenses;

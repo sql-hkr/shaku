@@ -8,6 +8,7 @@ macro_rules! t {
 
 mod app;
 mod canvas;
+mod compare;
 mod connect;
 mod gpu;
 mod icons;

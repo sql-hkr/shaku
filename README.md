@@ -132,6 +132,12 @@ What `FIND` has found and what an AI has changed are shown in the same list. `]`
 - Problems a file already had when it was opened are shown in a quieter color. Those that came later are counted as in `(+1)`.
 - If the check of a large drawing takes more than a second, it runs by itself only while the list is open.
 
+### Comparing drawings
+
+`COMPARE` (File > Compare drawings…) shows what differs from another file, which counts as the older one: red is what only that file has, green what only the drawing has, gray what both have.
+`]` and `[` go through the places, and "CSV…" saves them as a table. `DWGHISTORY` compares with an earlier version of the same drawing. Close the list to see the drawing as usual.
+A drawing and its own JWW or DXF file have no differences, so what somebody else has changed in the file stands out. `shaku compare old.jww new.jww` does it without a window.
+
 ### Editing
 
 The commands are under the heading Edit.
@@ -181,6 +187,7 @@ shaku render plan.jww plan.pdf
 shaku print plan.jww --paper A3 --scale 100
 shaku run examples/motor-starter.txt -o motor.shaku
 shaku parts motor.shaku -o parts.csv
+shaku compare old.jww new.jww -o changes.csv
 ```
 
 After `cargo build --release` the program is `target/release/shaku`. `shaku --help` lists everything.

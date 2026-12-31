@@ -17,7 +17,7 @@ fn works_in_japanese() {
     for (word, name) in [
         ("ポリゴン", "POLYGON"), ("多角形", "POLYGON"), ("マルチライン", "MLINE"), ("二重線", "MLINE"), ("文字記入", "TEXT"), ("マルチテキスト", "MTEXT"),
         ("配列複写", "ARRAY"), ("位置合わせ", "ALIGN"), ("重複オブジェクト削除", "OVERKILL"), ("ディバイダ", "DIVIDE"), ("メジャー", "MEASURE"), ("表", "TABLE"), ("表示順序", "DRAWORDER"), ("オブジェクト選択表示", "ISOLATEOBJECTS"), ("オブジェクト非表示", "HIDEOBJECTS"), ("オブジェクト選択表示終了", "UNISOLATEOBJECTS"), ("画層", "LAYER"), ("レイヤー", "LAYER"), ("画層選択表示", "LAYISO"), ("長さ寸法記入", "DIMLINEAR"), ("寸法スタイル管理", "DIMSTYLE"),
-        ("ブロック登録", "BLOCK"), ("名前削除", "PURGE"), ("クイック選択", "QSELECT"), ("オプション", "OPTIONS"), ("図面履歴", "DWGHISTORY"), ("レイアウト", "LAYOUT"), ("モデル", "MODEL"), ("浮動ビューポート管理", "MVIEW"), ("ビューポート画層管理", "VPLAYER"), ("印刷", "PLOT"),
+        ("ブロック登録", "BLOCK"), ("名前削除", "PURGE"), ("クイック選択", "QSELECT"), ("オプション", "OPTIONS"), ("図面履歴", "DWGHISTORY"), ("図面比較", "COMPARE"), ("レイアウト", "LAYOUT"), ("モデル", "MODEL"), ("浮動ビューポート管理", "MVIEW"), ("ビューポート画層管理", "VPLAYER"), ("印刷", "PLOT"),
         ("構築線", "XLINE"), ("ドーナツ", "DONUT"), ("雲マーク", "REVCLOUD"), ("境界作成", "BOUNDARY"), ("長さ変更", "LENGTHEN"), ("ポリライン編集", "PEDIT"), ("並列寸法記入", "DIMBASELINE"), ("弧長寸法記入", "DIMARC"), ("画層合成", "LAYMRG"), ("グループ", "GROUP"), ("属性定義", "ATTDEF"), ("外部参照アタッチ", "XATTACH"), ("イメージアタッチ", "IMAGEATTACH"),
     ] {
         assert_eq!(cmd::find(word).map(|c| c.name), Some(name), "{word}");

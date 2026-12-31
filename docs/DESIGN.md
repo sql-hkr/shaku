@@ -327,10 +327,22 @@ The top row is the same on both kinds of screen, so that nothing has to be looke
 - `TRIM`, `FILLET` and others for which the place matters still ask, as a right click is not meant to say which part goes away.
 - `BLOCKREPLACE` changes all blocks of a name, as in AutoCAD. From the menu it takes `*`, which cannot be a name, and changes only what is selected.
 
+### Comparing drawings (`shaku-core` and `shaku-host`, `compare`)
+
+Files do not say which object of one is which of the other: JWW has no numbers, and DXF programs give new ones. So objects are told by what they look like. For two states of one drawing, `by_number` uses the numbers instead.
+
+- Each step takes out the pairs it is sure of: the same in every way; the only one of its kind in the same place; moved like most others, where all copies of a shape moved by the same distance; most points in common, and with no other object.
+  What is left is shown as removed and added, which is true in any case. A wrong guess would hide a change.
+- Coordinates count up to 1/1000 mm, as files round. The direction of a line and the names of fonts do not count.
+- Formats say the same thing in different ways: JWW has other text sizes, no attributes and its origin in the middle of the sheet. If only one of the two comes from a JWW or DXF file,
+  both are first taken through that format in memory. A drawing and its own file are then the same, and only what somebody has changed remains.
+- Changes within 5 mm on paper are one place, like those of an AI. Colors show only while the list is open, so there is no mode to forget and no command to end it.
+- 100,000 lines take 0.03 s. The comparison follows the drawing while it is edited, unless that takes more than 0.1 s.
+
 ### Places to look at (`places`)
 
-Problems, matches of `FIND` and changes by an AI are three lists of the same kind: a text, a space, a box and some objects. One panel, one mark and
-two keys, `]` and `[`, serve all of them, and a fourth list would need nothing new. The idea is the quickfix list of Vim.
+Problems, matches of `FIND`, changes by an AI and differences from another file are lists of the same kind: a text, a space, a box and some objects. One panel, one mark and
+two keys, `]` and `[`, serve all of them. The idea is the quickfix list of Vim.
 
 - A thread checks a copy of the drawing after each change, so the window never waits. If that takes more than a second, it happens only while the list is open.
 - When a problem is mended, `]` goes on to the one that was behind it, not back to the start.

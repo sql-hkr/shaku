@@ -357,6 +357,15 @@ pub fn write_block(io: &mut Io) -> Res {
     Ok(())
 }
 
+pub fn compare(io: &mut Io) -> Res {
+    let path = io.text(m!("File name"), "")?;
+    if path.trim().is_empty() {
+        return Err(Stop::Fail(m!("Not a valid name: {}", path)));
+    }
+    io.request(Request::Compare(path));
+    Ok(())
+}
+
 pub fn attach(io: &mut Io) -> Res {
     let (path, p) = file_at(io)?;
     let k = io.num(m!("Specify scale factor"), 1.0)?;

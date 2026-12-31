@@ -415,7 +415,7 @@ const HOME: &[Part] = &[
     ("Annotate", &["TEXT", "DIM"], &["MTEXT", "TEXTEDIT", "DIMLINEAR", "LEADER"]),
     ("Properties", &[], &["LAYER"]),
     ("Blocks", &[], &["BLOCK", "INSERT", "SYMBOL", "MATCHPROP", "CHPROP"]),
-    ("Utilities", &[], &["DIST", "AREA", "ID", "LIST", "CHECK"]),
+    ("Utilities", &[], &["DIST", "AREA", "ID", "LIST", "CHECK", "COMPARE"]),
 ];
 #[rustfmt::skip]
 const EDIT: &[Part] = &[
@@ -777,6 +777,9 @@ fn file_menu(app: &mut App, ui: &mut Ui) {
     });
     if item(ui, t!("Drawing history…"), "") {
         app.run("DWGHISTORY");
+    }
+    if item(ui, t!("Compare drawings…"), "") {
+        app.run("COMPARE");
     }
     if item(ui, t!("Plot…"), &format!("{cmd}P")) {
         app.run("PLOT");
@@ -1925,7 +1928,7 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
             }
         }
         Dialog::History(of, list) => {
-            let mut pick = None;
+            let (mut pick, mut look) = (None, None);
             let shut = egui::Modal::new(egui::Id::unique("versions")).show(ctx, |ui| {
                 ui.set_width(440.0);
                 ui.heading(t!("Drawing history"));
@@ -1934,13 +1937,16 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
                 ui.label(if list.is_empty() { t!("No earlier versions of this drawing are kept yet.").to_string() } else { m!("What was in {} before it was saved over:", name).to_string() });
                 ui.add_space(6.0);
                 ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-                    egui::Grid::new("versions").num_columns(4).striped(true).spacing(vec2(20.0, 6.0)).show(ui, |ui| {
+                    egui::Grid::new("versions").num_columns(5).striped(true).spacing(vec2(20.0, 6.0)).show(ui, |ui| {
                         for v in &list {
                             ui.label(versions::date(v.at));
                             ui.weak(ago(v.at));
                             ui.weak(versions::size(v.size));
                             if ui.button(t!("Open")).on_hover_text(t!("Opens as a new drawing. The file stays as it is.")).clicked() {
                                 pick = Some(v);
+                            }
+                            if ui.button(t!("Compare")).on_hover_text(t!("Shows what has changed since")).clicked() {
+                                look = Some(v);
                             }
                             ui.end_row();
                         }
@@ -1951,6 +1957,9 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
             });
             if let Some(v) = pick {
                 app.open_version(&of, v);
+                app.dialog.take()
+            } else if let Some(v) = look {
+                app.compare_version(&of, v);
                 app.dialog.take()
             } else {
                 (!shut.inner).then_some(Dialog::History(of, list))

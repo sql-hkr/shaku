@@ -1,8 +1,9 @@
-//! Places to look at one after another: what is wrong, what was searched for, what an AI has changed.
+//! Places to look at one after another: what is wrong, what was searched for, what an AI has changed,
+//! what differs from another file.
 use crate::app::App;
 use crate::status::chip;
 use eframe::egui::{self, Align, Button, Layout, RichText, ScrollArea, Ui};
-use shaku_core::near::Near;
+use shaku_core::near::together;
 use shaku_core::*;
 use shaku_engine::check::{Problem, check};
 use shaku_engine::filter::{KINDS, kind_of};
@@ -18,8 +19,9 @@ pub enum Source {
     Problems,
     Found,
     Changes,
+    Differences,
 }
-const ALL: [Source; 3] = [Source::Problems, Source::Found, Source::Changes];
+const ALL: [Source; 4] = [Source::Problems, Source::Found, Source::Changes, Source::Differences];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
@@ -63,7 +65,7 @@ impl List {
 /// The lists of one drawing.
 #[derive(Default)]
 pub struct Places {
-    lists: [List; 3],
+    lists: [List; 4],
     pub of: Source,
     /// State and language the problems were looked for in.
     checked: Option<State>,
@@ -125,7 +127,7 @@ impl Places {
             }
         }
         for (space, v) in by {
-            for (at, ids) in together(v, if space == MODEL { 5.0 * k } else { 5.0 }) {
+            for (at, ids) in together(&v, if space == MODEL { 5.0 * k } else { 5.0 }) {
                 new.push(Place { text: kinds(d, &ids), space, at, ids, old: false });
             }
         }
@@ -144,27 +146,6 @@ fn kinds(d: &Document, ids: &[Id]) -> String {
     let mut n: BTreeMap<usize, usize> = BTreeMap::new();
     ids.iter().filter_map(|i| d.lookup(*i)).for_each(|(_, e)| *n.entry(kind_of(&e.kind)).or_default() += 1);
     n.iter().map(|(k, n)| format!("{} {n}", tr(KINDS[*k].1))).collect::<Vec<_>>().join(", ")
-}
-
-/// Groups of boxes with gaps of less than `reach` between them.
-fn together(v: Vec<(BBox, Id)>, reach: f64) -> Vec<(BBox, Vec<Id>)> {
-    let near = Near::new(v.iter().enumerate().map(|(n, (b, _))| (b.grow(reach / 2.0), n)).collect());
-    let mut free = vec![true; v.len()];
-    let mut out = vec![];
-    for first in 0..v.len() {
-        if !std::mem::take(&mut free[first]) {
-            continue;
-        }
-        let (mut all, mut next) = ((BBox::EMPTY, vec![]), vec![first]);
-        while let Some(n) = next.pop() {
-            all.0 = all.0.union(&v[n].0);
-            all.1.push(v[n].1);
-            next.extend(near.at(&v[n].0.grow(reach / 2.0)).copied().filter(|m| std::mem::take(&mut free[*m])));
-        }
-        all.1.sort_unstable();
-        out.push(all);
-    }
-    out
 }
 
 /// Revision of a drawing, and the language.
@@ -266,6 +247,7 @@ pub fn counts(app: &mut App, ui: &mut Ui, small: bool) -> Option<Source> {
             Source::Problems => t!("Problems"),
             Source::Found => t!("Found"),
             Source::Changes => t!("Changes by AI"),
+            Source::Differences => t!("Differences"),
         };
         let on = open && p.of == s;
         if n == 0 && s != Source::Problems {
@@ -280,6 +262,7 @@ pub fn counts(app: &mut App, ui: &mut Ui, small: bool) -> Option<Source> {
                 Source::Problems => "PROBLEMS",
                 Source::Found => "FIND",
                 Source::Changes => "CHANGES",
+                Source::Differences => "COMPARE",
             };
             chip(ui, &t, icon, &number, on, color)
         } else {
@@ -297,7 +280,7 @@ pub fn counts(app: &mut App, ui: &mut Ui, small: bool) -> Option<Source> {
 }
 
 pub fn panel(app: &mut App, ui: &mut Ui) {
-    let (mut step, mut go, mut open) = (None, None, true);
+    let (mut step, mut go, mut open, mut save) = (None, None, true, false);
     ui.horizontal(|ui| {
         if let Some(s) = counts(app, ui, false) {
             app.tab().places.of = s;
@@ -314,6 +297,12 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
         });
         if l.on {
             ui.weak(format!("{}/{}", l.at + 1, l.all.len()));
+        }
+        if of == Source::Differences && !l.all.is_empty() {
+            save = ui.button("CSV…").on_hover_text(t!("Saves the list as a table")).clicked();
+            let t = app.theme.clone();
+            ui.colored_label(t.ok.0, t!("Now"));
+            ui.colored_label(t.error.0, t!("Before"));
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| open = !ui.add(Button::new("×").frame(false)).on_hover_text(t!("Close")).clicked());
     });
@@ -348,6 +337,9 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
             }
         }
     });
+    if save {
+        app.save_differences();
+    }
     if let Some(f) = step {
         app.step(f);
     }
@@ -413,14 +405,5 @@ mod tests {
         let mut p = Places::default();
         p.told(of(twice), false);
         assert!(!p.list(Source::Problems).all[0].old);
-    }
-
-    #[test]
-    fn neighbours_are_one_place() {
-        let b = |x: f64| BBox::new(vec2(x, 0.0), vec2(x + 10.0, 10.0));
-        // Gaps of 4, 30 and 4.
-        let v = together(vec![(b(0.0), 1), (b(68.0), 4), (b(14.0), 2), (b(54.0), 3)], 5.0);
-        assert_eq!(v.iter().map(|x| x.1.clone()).collect::<Vec<_>>(), [vec![1, 2], vec![3, 4]]);
-        assert_eq!((v[0].0.max.x, v[1].0.min.x), (24.0, 54.0));
     }
 }

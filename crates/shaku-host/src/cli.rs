@@ -1,5 +1,6 @@
 //! `shaku convert | render | info | run | parts | history | mcp`.
 use crate::versions::{self, Versions};
+use crate::compare::{self, Compared};
 use crate::{files, live, mcp, printer};
 use serde_json::{Value, json};
 use shaku_core::*;
@@ -20,6 +21,7 @@ Shaku - 2D CAD
   shaku info IN                       show what is in a drawing
   shaku run SCRIPT [IN] [-o OUT]      run commands, one per line (\"-\" reads standard input)
   shaku parts IN [-o OUT.csv]         parts list of a schematic
+  shaku compare OLD NEW [-o OUT.csv]  what was added, removed, moved or changed, and where
   shaku history FILE                  what was in a drawing before it was saved over: date, size and file
   shaku mcp [--root DIR] [--show]     MCP server on standard input and output
                                       an open window shows what it draws; --show opens
@@ -62,6 +64,7 @@ pub fn main(args: &[String]) -> Option<i32> {
         Some("info") => info(&a[1..]),
         Some("run") => run(&a[1..]),
         Some("parts") => parts(&a[1..]),
+        Some("compare") => compare(&a[1..]),
         Some("history") => history(&a[1..]),
         Some("mcp") => serve(&a[1..]),
         Some("help" | "--help" | "-h") => {
@@ -201,6 +204,9 @@ fn run(a: &[&str]) -> Res {
     for r in files::fulfil(&mut s, None, None, |p| Ok(p.into())) {
         println!("{}", r?);
     }
+    for r in compare::asked(&mut s, input.map(Path::new), |p| Ok(p.into())) {
+        println!("{}", r?);
+    }
     match opt.iter().find(|o| o.0 == "-o") {
         Some((_, out)) => write(&s.doc, out, opt.iter().any(|o| o.0 == "--r12"), Look::PAPER),
         None => Ok(()),
@@ -215,6 +221,20 @@ fn parts(a: &[&str]) -> Res {
         Some((_, out)) => shaku_io::write_file(Path::new(out), csv.as_bytes()).map_err(|e| format!("{out}: {e}")),
         None => {
             print!("{}", csv.trim_start_matches('\u{feff}'));
+            Ok(())
+        }
+    }
+}
+
+fn compare(a: &[&str]) -> Res {
+    let (pos, opt) = split(a, &[], &["-o"])?;
+    let [old, new] = pos[..] else { return Err(HELP.into()) };
+    let doc = load(new)?;
+    let c = Compared::open(&doc, Some(Path::new(new)), Path::new(old))?;
+    match opt.first() {
+        Some((_, out)) => shaku_io::write_file(Path::new(out), c.csv().as_bytes()).map_err(|e| format!("{out}: {e}")),
+        None => {
+            println!("{}", c.text());
             Ok(())
         }
     }

@@ -156,6 +156,8 @@ pub enum Request {
     Properties,
     /// Objects as a drawing of their own.
     Write(String, std::sync::Arc<cmd::Clip>),
+    /// Show what differs from this file.
+    Compare(String),
     /// Another drawing as a block, a picture; place and scale.
     Attach(String, Vec2, f64),
     Image(String, Vec2, f64),

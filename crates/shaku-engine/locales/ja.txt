@@ -1103,6 +1103,23 @@ Moments of inertia about the centroid: X {}, Y {} = 図心まわりの断面二�
 Markup = マークアップ
 Images = イメージ
 
+# ---- Comparing drawings
+Compare drawings… = 図面を比較…
+Compare = 比較
+The drawing is the same as {} = {} と違いはありません
+Compared with {} as the older one: {} added, {} removed, {} moved, {} changed = {}（旧図面）との比較: 追加{}個、削除{}個、移動{}個、変更{}個
+- … {} more = - … ほか{}か所
+Differences = 相違点
+Difference = 相違
+Added = 追加
+Removed = 削除
+Moved = 移動
+Changed = 変更
+Details = 詳細
+Now = 現在
+Before = 以前
+Saves the list as a table = 一覧を表として保存します
+Shows what has changed since = その後に変わったところを表示します
 # ---- The check and the list of places
 Check the drawing = 図面を検査
 No problems found = 問題は見つかりませんでした
