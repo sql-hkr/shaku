@@ -1,0 +1,21 @@
+[package]
+name = "shaku"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "2D CAD with a command line that reads and writes the files of Jw_cad"
+
+[dependencies]
+shaku-core.workspace = true
+shaku-symbols.workspace = true
+shaku-io.workspace = true
+shaku-render.workspace = true
+shaku-engine.workspace = true
+shaku-host.workspace = true
+eframe.workspace = true
+rfd.workspace = true
+bytemuck.workspace = true
+sys-locale.workspace = true
+serde.workspace = true
+serde_json.workspace = true

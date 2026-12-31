@@ -1,0 +1,10 @@
+[package]
+name = "shaku-symbols"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Electrical, ladder and piping symbols with connectivity for Shaku CAD"
+
+[dependencies]
+shaku-core.workspace = true

@@ -1,0 +1,20 @@
+[package]
+name = "shaku-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Drawing flattening, fonts and SVG/PDF/PNG output for Shaku CAD"
+
+[dependencies]
+serde.workspace = true
+shaku-core.workspace = true
+ttf-parser.workspace = true
+lyon_tessellation.workspace = true
+tiny-skia.workspace = true
+flate2.workspace = true
+image.workspace = true
+
+[dev-dependencies]
+shaku-io.workspace = true
+shaku-symbols.workspace = true

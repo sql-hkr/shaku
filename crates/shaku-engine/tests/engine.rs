@@ -1,0 +1,1518 @@
+use shaku_core::*;
+use shaku_engine::*;
+
+fn run(script: &str) -> Session {
+    let mut s = Session::default();
+    s.script(script).unwrap_or_else(|e| panic!("{e}"));
+    s
+}
+fn kinds(s: &Session) -> Vec<Kind> {
+    s.doc.iter().map(|(_, e)| e.kind.clone()).collect()
+}
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6
+}
+fn said(s: &Session, text: &str) -> bool {
+    s.log.iter().any(|l| matches!(l, Line::Info(t) if t.contains(text)))
+}
+
+#[test]
+fn every_text_is_translated() {
+    let mut keys = vec![];
+    let src = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+    let files = [src.to_string(), format!("{src}/cmd")].into_iter().flat_map(|d| std::fs::read_dir(d).unwrap()).map(|f| f.unwrap().path());
+    let files = files.filter(|p| p.extension().is_some_and(|e| e == "rs") && !p.ends_with("i18n.rs"));
+    for f in files.chain([format!("{src}/../../shaku-host/src/files.rs").into()]) {
+        let s = std::fs::read_to_string(f).unwrap();
+        keys.extend(i18n::literals(&s, "m!(\""));
+        // Labels of options: the second text of `.key("X", "Label")`.
+        for l in s.split(".key").skip(1) {
+            let q: Vec<&str> = l.lines().next().unwrap().split('"').collect();
+            if q.len() > 3 {
+                keys.push(q[3].to_string());
+            }
+        }
+    }
+    keys.extend(COMMANDS.iter().map(|c| c.label.to_string()));
+    keys.extend(fields::Field::ALL.iter().map(|f| f.label().to_string()));
+    keys.extend(filter::KINDS.iter().map(|k| k.1.to_string()));
+    keys.extend(Group::ALL.iter().map(|g| g.name().to_string()));
+    keys.extend(snap::SnapKind::ALL.iter().map(|k| k.key().to_string()));
+    keys.extend(shaku_symbols::Category::ALL.iter().map(|k| k.key().to_string()));
+    let m = i18n::missing(keys);
+    assert!(m.is_empty(), "{m:#?}");
+}
+
+#[test]
+fn names_are_unique() {
+    // The same key twice would mean that one of the translations is never seen.
+    let ja = include_str!("../locales/ja.txt");
+    let mut keys: Vec<&str> = ja.lines().filter_map(|l| Some(l.split_once(" = ")?.0)).collect();
+    keys.sort();
+    let twice: Vec<_> = keys.windows(2).filter(|w| w[0] == w[1]).collect();
+    assert!(twice.is_empty(), "{twice:?}");
+    let mut seen = std::collections::HashSet::new();
+    for c in COMMANDS {
+        for n in std::iter::once(&c.name).chain(c.alias) {
+            assert!(seen.insert(n.to_uppercase()), "{n}");
+        }
+    }
+    assert_eq!(find("線分").unwrap().name, "LINE");
+    assert_eq!(find("co").unwrap().name, "COPY");
+}
+
+#[test]
+fn drawing() {
+    let s = run("LINE 0,0 100,0 @0,50 C\nCIRCLE 0,0 D 50\nCIRCLE 3P 10,0 0,10 -10,0\nARC 0,0 5,5 10,0\nRECTANG 0,0 @20,10\nPOLYGON 6 0,0 C 10\nELLIPSE C 0,0 20,0 5\nSPLINE 0,0 10,10 20,0\nPOINT 1,1 2,2");
+    let k = kinds(&s);
+    assert_eq!(k.len(), 12);
+    assert_eq!(k[2], Kind::Line { a: vec2(100., 50.), b: vec2(0., 0.) });
+    assert_eq!(k[3], Kind::Circle { c: vec2(0., 0.), r: 25. });
+    assert!(matches!(k[4], Kind::Circle { r, .. } if close(r, 10.)));
+    // Across flats 20, one side at the bottom.
+    let b = k[7].bbox();
+    assert!(close(b.min.y, -10.0) && close(b.max.y, 10.0));
+}
+
+#[test]
+fn polyline_arcs_are_smooth() {
+    let s = run("PLINE 0,0 10,0 A 10,10 L 0,10 C");
+    let Kind::Polyline(p) = &kinds(&s)[0] else { panic!() };
+    assert!(p.closed && p.verts.len() == 4);
+    assert!(close(p.verts[1].bulge, 1.0));
+}
+
+#[test]
+fn modifying() {
+    let s = run("LINE 0,0 10,0\nCOPY ALL _ 0,0 0,10 0,20\nMOVE L _ 0,0 5,0\nROTATE #1 _ 0,0 90\nSCALE #2 _ 0,10 2");
+    let k = kinds(&s);
+    assert!(matches!(k[0], Kind::Line { b, .. } if b.near(vec2(0., 10.), 1e-9)));
+    assert_eq!(k[1], Kind::Line { a: vec2(0., 10.), b: vec2(20., 10.) });
+    assert_eq!(k[2], Kind::Line { a: vec2(5., 20.), b: vec2(15., 20.) });
+
+    let s = run("LINE 0,0 100,0\nLINE 50,-10 50,10\nTRIM 80,0\nOFFSET 5 #1 20,3\nEXTEND 48,5");
+    let k = kinds(&s);
+    assert_eq!(k[0], Kind::Line { a: vec2(0., 0.), b: vec2(50., 0.) });
+    assert_eq!(k.len(), 3);
+
+    let s = run("LINE 0,0 10,0 10,10\nFILLET R 2 #1 #2\nMIRROR ALL _ 0,0 0,1 Y");
+    assert_eq!(s.doc.len(), 3);
+    assert!(close(s.doc.extents().min.x, -10.0) && close(s.doc.extents().max.x, 0.0));
+
+    let s = run("CIRCLE 10,0 1\nARRAY ALL _ P 0,0 6 360 Y\nARRAY #1 _ R 2 3 7 5");
+    assert_eq!(s.doc.len(), 6 + 5);
+
+    let s = run("RECTANG 0,0 10,10\nSTRETCH 5,-5 15,15 0,0 5,0\nEXPLODE ALL _\nJOIN ALL _");
+    assert_eq!(s.doc.len(), 1);
+    assert!(close(edit::area(&kinds(&s)[0]).unwrap().0, 150.0));
+}
+
+#[test]
+fn annotations() {
+    let s = run("TEXT J M 10,10 5 0 \"図面 A\"\nDIMLINEAR 0,0 100,30 50,60\nDIMCONTINUE 150,0\nLINE 0,0 50,0\nLINE 0,0 0,50\nDIMANGULAR #4 #5 20,20\nLEADER 0,0 10,10 _ \"note\"\nFRAME \"題\" \"D-1\" _");
+    let labels: Vec<String> = kinds(&s).iter().filter_map(|k| if let Kind::Dimension(d) = k { Some(d.label()) } else { None }).collect();
+    assert_eq!(labels, ["100", "50", "90°"]);
+}
+
+#[test]
+fn hatch_and_area() {
+    let s = run("RECTANG 0,0 100,100\nCIRCLE 50,50 10\nHATCH P NET 2 0 5,5\nAREA 5,5");
+    let Kind::Hatch(h) = kinds(&s)[2].clone() else { panic!() };
+    assert_eq!(h.loops.len(), 2);
+    assert!(said(&s, "9685.84"), "{:?}", s.log);
+}
+
+#[test]
+fn layers_blocks_and_settings() {
+    let s = run("LAYER M 壁 C 赤 壁 LT CENTER 壁 LW 0.5 壁\nLINE 0,0 5,0\nBLOCK door 0,0 ALL _\nINSERT door 10,0 2 2 90\nDWGSCALE 50\nPAPER A2\nCHPROP L _ C 3\nLAYER S 0\nPURGE");
+    let l = s.doc.tables().layer(s.doc.tables().layer_by_name("壁").unwrap());
+    assert_eq!((l.color, &*l.linetype, l.weight), (Color::Aci(1), "CENTER", Some(50)));
+    assert_eq!((s.doc.settings().scale, s.doc.settings().paper), (50.0, (594.0, 420.0)));
+    assert!(s.doc.extents().max.near(vec2(10., 10.), 1e-6));
+    assert!(s.doc.tables().blocks.contains_key("door"));
+}
+
+#[test]
+fn schematics() {
+    let mut s = run("LADDER 0,0 100 20 2 1\nSYMBOL SEQ_PB_A 20,-20\nSYMBOL SEQ_COIL T MC1 80,-20\nSYMBOL SEQ_A T MC1 20,-40\nSYMBOL SEQ_PL 80,-40\nWIRENUM 1\nCOILREF\nPARTS 0,-80");
+    // An L-shaped wire between two rungs gets a dot at each end.
+    s.script("WIRE 50,-20 50,-40").unwrap();
+    let dots = kinds(&s).iter().filter(|k| matches!(k, Kind::Insert(i) if &*i.block == "JUNCTION")).count();
+    assert_eq!(dots, 2);
+    let s = run("PIPE S 50A M D 0,0 1000,0 1000,800\nPIPE M S 0,-500 900,-500");
+    assert!(s.doc.len() > 3);
+    // Every symbol can be placed.
+    let mut s = Session::default();
+    for x in shaku_symbols::LIBRARY {
+        s.script(&format!("SYMBOL {} 0,0", x.id)).unwrap();
+    }
+    assert_eq!(s.doc.len(), shaku_symbols::LIBRARY.len());
+}
+
+#[test]
+fn one_command_is_one_undo() {
+    let mut s = run("LINE 0,0 10,0 10,10 0,10\nCIRCLE 0,0 5");
+    s.submit("U");
+    assert_eq!(s.doc.len(), 3);
+    s.submit("U");
+    assert_eq!(s.doc.len(), 0);
+    s.submit("REDO");
+    assert_eq!(s.doc.len(), 3);
+}
+
+#[test]
+fn steps_back_and_escape() {
+    let mut s = Session::default();
+    for w in ["L", "0,0", "10,0", "20,0", "U"] {
+        s.submit(w);
+    }
+    assert_eq!(s.doc.len(), 1);
+    s.submit("10,5");
+    assert_eq!(s.doc.len(), 2);
+    // Escape keeps finished pieces of a line but nothing of a half move.
+    s.cancel();
+    assert_eq!(s.doc.len(), 2);
+    let r = s.doc.revision();
+    for w in ["M", "ALL", "", "0,0"] {
+        s.submit(w);
+    }
+    s.cancel();
+    assert_eq!(s.doc.revision(), r);
+}
+
+#[test]
+fn previews_leave_no_trace() {
+    let mut s = run("LINE 0,0 10,0\nLINE 5,-5 5,5");
+    for w in ["COPY", "ALL", "", "0,0", "0,10"] {
+        s.submit(w);
+    }
+    let r = s.doc.revision();
+    let p = s.preview(vec2(0., 20.));
+    assert_eq!((p.shown.len(), p.hidden.len()), (2, 2));
+    assert_eq!((s.doc.revision(), s.doc.len()), (r, 4));
+    s.cancel();
+    s.submit("TRIM");
+    s.aperture = Some(1.0);
+    let p = s.preview(vec2(8., 0.));
+    assert!(p.hidden.contains(&1));
+    assert_eq!(p.shown[0].kind, Kind::Line { a: vec2(0., 0.), b: vec2(5., 0.) });
+    // New layers and blocks exist only in the preview.
+    s.cancel();
+    s.submit("SYMBOL");
+    s.submit("SEQ_COIL");
+    assert!(!s.preview(vec2(50., 50.)).shown.is_empty());
+    s.cancel();
+    assert!(s.doc.tables().blocks.is_empty());
+}
+
+#[test]
+fn preselection_and_tracking() {
+    let mut s = run("LINE 0,0 10,0");
+    s.toggle(&[1], true);
+    s.submit("E");
+    assert!(s.doc.is_empty() && s.command().is_none());
+    s.env.ortho = true;
+    s.aperture = Some(0.5);
+    s.submit("L");
+    s.click(vec2(0., 0.));
+    assert_eq!(s.track(vec2(7., 2.)).0, vec2(7., 0.));
+    s.cursor = Some(vec2(7., 0.));
+    s.submit("25");
+    s.enter();
+    assert_eq!(kinds(&s)[0], Kind::Line { a: vec2(0., 0.), b: vec2(25., 0.) });
+}
+
+#[test]
+fn script_errors_name_the_line() {
+    let mut s = Session::default();
+    let e = s.script("LINE 0,0 10,0\nCIRCLE 0,0 abc\nLINE 0,0 1,1").unwrap_err();
+    assert!(e.contains('2') && e.contains("abc"), "{e}");
+    assert_eq!(s.doc.len(), 1);
+    assert!(s.script("CIRCLE 0,0").is_err());
+    assert!(s.script("CIRCLE 0,0 5 6").is_err());
+    assert!(s.script("NOPE").is_err());
+    assert!(s.command().is_none());
+}
+
+/// Any input in any order must never panic.
+#[test]
+fn nonsense_does_not_panic() {
+    let words = [
+        "", "0,0", "10,10", "@5<30", "3", "-2", "0", "ALL", "L", "Y", "N", "C", "R", "P", "T", "S", "A", "U", "#1", "#2", "1e300",
+        "1e300,1e300", "D", "赤", "50A", "_", "W", "O", "\"",
+    ];
+    let mut x = 7u32;
+    let mut next = |n: usize| {
+        x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+        (x >> 8) as usize % n
+    };
+    let start = "LINE 0,0 10,0\nCIRCLE 5,5 3\nRECTANG 0,0 20,20";
+    let mut s = run(start);
+    for round in 0..40000 {
+        if round % 40 == 0 {
+            s = run(start);
+        }
+        s.submit(COMMANDS[next(COMMANDS.len())].name);
+        for _ in 0..next(9) {
+            s.submit(words[next(words.len())]);
+            s.preview(vec2(next(30) as f64, next(30) as f64));
+        }
+        if next(2) == 0 {
+            s.cancel();
+        }
+    }
+}
+
+#[test]
+fn atomic_scripts() {
+    let mut s = run("LINE 0,0 10,0");
+    let r = s.doc.revision();
+    assert!(s.script_atomic("x", "ERASE ALL _\nLAYER M a\nNOPE").is_err());
+    assert_eq!((s.doc.revision(), s.doc.len(), s.doc.tables().layers.len()), (r, 1, 1));
+    s.script_atomic("x", "MOVE #1 _ 0,0 0,5\nLAYER M a\nCIRCLE 0,0 1\nUNDO\nCIRCLE 0,0 2").unwrap();
+    assert_eq!(s.doc.len(), 2);
+    s.undo();
+    assert_eq!((s.doc.len(), s.doc.tables().layers.len()), (1, 1));
+    assert_eq!(kinds(&s)[0], Kind::Line { a: vec2(0., 0.), b: vec2(10., 0.) });
+    s.redo();
+    assert_eq!((s.doc.len(), s.doc.tables().layers.len()), (2, 2));
+}
+
+#[test]
+fn clipboard_carries_layers_and_blocks() {
+    let mut a = run("LAYER M walls\nSYMBOL SEQ_COIL T MC1 100,100\nLINE 0,0 10,0\nCOPYCLIP ALL _");
+    let mut b = run("LAYER M other");
+    b.env.clip = a.env.clip.take();
+    b.script("PASTECLIP 0,0").unwrap();
+    assert_eq!(b.doc.len(), 2);
+    assert!(b.doc.tables().blocks.contains_key("SEQ_COIL") && b.doc.tables().layer_by_name("walls").is_some());
+    assert!(b.doc.extents().min.near(vec2(0., 0.), 1e-9));
+}
+
+#[test]
+fn clipboard_carries_pictures() {
+    let mut a = Session::default();
+    let pic = |data: &[u8]| Picture { name: "plan.bmp".into(), data: std::sync::Arc::new(Blob(data.to_vec())) };
+    let image = |x: f64| {
+        let i = Image { pos: vec2(x, 0.), width: 40., height: 30., rotation: 0., file: "plan.bmp".into(), extra: String::new(), label: 3., tilt: 0. };
+        Kind::Image(i)
+    };
+    a.edit("x", |d| {
+        d.tables_mut().pictures.files.push(pic(b"one"));
+        d.add(image(0.));
+    });
+    a.script("COPYCLIP ALL _").unwrap();
+    let mut b = Session::default();
+    b.edit("x", |d| {
+        d.tables_mut().pictures.files.push(pic(b"other"));
+        d.add(image(100.));
+    });
+    b.env.clip = a.env.clip.take();
+    b.script("PASTECLIP 0,0").unwrap();
+    let data: Vec<Vec<u8>> = b.doc.images().map(|i| b.doc.tables().pictures.get(&i.file).unwrap().data.0.clone()).collect();
+    assert_eq!(data, [b"other".to_vec(), b"one".to_vec()], "pictures of the same name stay apart");
+}
+
+#[test]
+fn a_new_scale_leaves_texts_alone_and_says_so() {
+    let s = run("TEXT 0,0 5 0 a\nDWGSCALE 50");
+    assert!(s.log.iter().any(|l| matches!(l, Line::Info(t) if t.starts_with("1 texts keep"))));
+    assert!(kinds(&s).iter().any(|k| matches!(k, Kind::Text(t) if t.height == 5.)));
+}
+
+#[test]
+fn the_last_command_can_be_adjusted() {
+    let value = |s: &Session, n: usize| s.adjustable().unwrap().1[n].value.clone();
+    let mut s = run("LINE 0,0 100,0 100,50");
+    assert_eq!((value(&s, 0), value(&s, 1), value(&s, 2)), (Value::Point(Vec2::ZERO), Value::Polar(100., 0.), Value::Polar(50., 90.)));
+    // Longer; the third point stays where it was given.
+    assert!(s.adjust(1, Value::Polar(120., 0.)));
+    assert_eq!(kinds(&s), [Kind::Line { a: Vec2::ZERO, b: vec2(120., 0.) }, Kind::Line { a: vec2(120., 0.), b: vec2(100., 50.) }]);
+    assert_eq!(s.doc.iter().map(|e| e.0).collect::<Vec<_>>(), [1, 2], "numbers stay");
+    s.undo();
+    assert!(s.doc.is_empty(), "one step");
+    assert!(s.adjustable().is_none());
+
+    // The chosen objects and an accepted default.
+    s.script("RECTANG 0,0 10,10\nOFFSET _ #1 5,5").unwrap_err();
+    s.script("RECTANG 20,0 30,10\nCIRCLE 0,0 5\nARRAY ALL _ R 2 3 50 40").unwrap();
+    let n = s.doc.len();
+    let at = |s: &Session, m: &str| s.adjustable().unwrap().1.iter().find(|a| a.msg.to_string().to_lowercase().contains(m)).unwrap().index;
+    let i = at(&s, "columns");
+    assert!(s.adjust(i, Value::Num(4.)));
+    assert_eq!(s.doc.len(), n / 6 * 8);
+
+    // Something that cannot be done changes nothing at all.
+    let (before, rev) = (kinds(&s), s.doc.revision());
+    assert!(!s.adjust(i, Value::Num(1e9)));
+    assert_eq!((kinds(&s), s.doc.revision()), (before, rev));
+    assert!(matches!(s.log.last(), Some(Line::Error(_))));
+    assert!(s.adjustable().is_some());
+
+    // Closed by any other change, by settings and by looking around.
+    s.edit("x", |d| d.add(Kind::Point { p: Vec2::ZERO }));
+    assert!(s.adjustable().is_none());
+    s.script("CIRCLE 0,0 9").unwrap();
+    s.script("DIST 0,0 1,1").unwrap();
+    assert!(s.adjustable().is_none());
+}
+
+#[test]
+fn adjusting_other_kinds_of_answers() {
+    let mut s = run("LINE 0,0 10,0\nMIRROR ALL _ 0,5 10,5 _");
+    let last = |s: &Session| s.adjustable().unwrap().1.last().unwrap().clone();
+    assert_eq!((s.doc.len(), last(&s).value), (2, Value::Yes(false)));
+    assert!(s.adjust(last(&s).index, Value::Yes(true)));
+    assert_eq!(kinds(&s), [Kind::Line { a: vec2(0., 10.), b: vec2(10., 10.) }]);
+    s.script("RECTANG 100,100 130,120").unwrap();
+    assert_eq!(last(&s).value, Value::Size(vec2(30., 20.)));
+    assert!(s.adjust(last(&s).index, Value::Size(vec2(40., 40.))));
+    assert!(s.doc.extents().max.near(vec2(140., 140.), 1e-9));
+    s.script("TEXT 0,0 5 0 abc").unwrap();
+    assert_eq!(last(&s).value, Value::Text("abc".into()));
+    assert!(s.adjust(last(&s).index, Value::Text("xyz".into())));
+    assert!(kinds(&s).iter().any(|k| matches!(k, Kind::Text(t) if t.content == "xyz")));
+    // Ended with Escape after something was drawn.
+    s.submit("COPY");
+    for w in ["ALL", "", "0,0", "0,500"] {
+        s.submit(w);
+    }
+    s.cancel();
+    let n = s.doc.len();
+    assert_eq!(last(&s).value, Value::Polar(500., 90.));
+    assert!(s.adjust(last(&s).index, Value::Polar(700., 90.)));
+    assert_eq!(s.doc.len(), n);
+    assert!(s.doc.extents().max.y > 800.);
+}
+
+#[test]
+fn choosing_by_what_objects_are() {
+    let mut s = run("LAYER M a\nLINE 0,0 10,0\nLINE 0,5 10,5\nCIRCLE 0,0 3\nLAYER M b\nLINE 0,9 10,9\nTEXT 0,0 5 0 x\nTEXT 0,0 7 0 y\nSYMBOL SEQ_A 50,50\nSYMBOL SEQ_B 80,50\nLAYER M c\nLINE 0,20 10,20\nLAYER LO c");
+    let sel = |s: &Session| s.selection.iter().copied().collect::<Vec<_>>();
+    s.script("SELECTSIMILAR #1").unwrap();
+    assert_eq!(sel(&s), [1, 2]);
+    s.script("SELECTSIMILAR #7").unwrap();
+    assert_eq!(sel(&s), [7], "another block is not similar");
+    s.script("QSELECT K line,CIRCLE LA a").unwrap();
+    assert_eq!(sel(&s), [1, 2, 3]);
+    s.script("QSELECT K TEXT H 7").unwrap();
+    assert_eq!(sel(&s), [6]);
+    s.script("QSELECT B seq_b").unwrap();
+    assert_eq!(sel(&s), [8]);
+    s.script("QSELECT K LINE").unwrap();
+    assert_eq!(sel(&s), [1, 2, 4], "not the locked one");
+    s.script("SELECTINVERT #1 #2").unwrap();
+    assert_eq!(sel(&s), [3, 4, 5, 6, 7, 8]);
+    s.script("ERASE #1 SIM").unwrap();
+    assert_eq!(s.doc.len(), 7);
+    s.script("QSELECT").unwrap_err();
+    s.script("QSELECT K NOPE").unwrap_err();
+    let f = filter::Filter { kinds: vec![7], ..Default::default() };
+    s.selection.clear();
+    s.selection.insert(3);
+    assert_eq!(s.select_by(&f, filter::How::Add), 2);
+    assert_eq!(sel(&s), [3, 5, 6]);
+    s.select_by(&f, filter::How::Remove);
+    assert_eq!(sel(&s), [3]);
+}
+
+#[test]
+fn finding_and_replacing() {
+    let mut s = run("TEXT 0,0 5 0 \"Room ROOM 1\"\nTEXT 0,9 5 0 none\nDIMLINEAR 0,0 10,0 T \"<> room\" 5,5\nSYMBOL SEQ_COIL T MC1 50,50\nLAYER M x\nTEXT 0,20 5 0 Room\nLAYER LO x");
+    let any = find::Search { what: "room".into(), exact: false };
+    let f = find::find(&s.doc, &any, None);
+    assert_eq!((f.hits.len(), f.locked, f.blocks), (2, 1, 0));
+    assert_eq!(f.hits[1].place, find::Place::Dimension);
+    let n = s.edit("FIND", |d| find::replace(d, &any, "Raum", &f.hits));
+    assert_eq!(n, 2);
+    let text = |s: &Session| kinds(s).iter().find_map(|k| if let Kind::Text(t) = k { Some(t.content.clone()) } else { None }).unwrap();
+    assert_eq!(text(&s), "Raum Raum 1");
+    s.undo();
+    assert_eq!(text(&s), "Room ROOM 1");
+    // As a command, case counts; attributes too.
+    s.script("FIND MC1 MC20\nFIND ROOM _").unwrap();
+    assert_eq!(s.selection.len(), 1);
+    assert!(kinds(&s).iter().any(|k| matches!(k, Kind::Insert(i) if i.attr("TAG") == Some("MC20"))));
+    // A text never becomes empty.
+    let all = find::Search { what: "none".into(), exact: true };
+    let f = find::find(&s.doc, &all, None);
+    assert_eq!(find::replace(&mut s.doc, &all, "", &f.hits), 0);
+    // Letters whose small form is longer.
+    assert!(find::Search { what: "İx".into(), exact: false }.is_in("aİX"));
+}
+
+#[test]
+fn layers_by_pointing() {
+    let mut s = run("LAYER M a\nLINE 0,0 10,0\nLAYER M b\nLINE 0,5 10,5\nLAYER M c\nLINE 0,9 10,9\nLAYER OFF 0");
+    let seen = |s: &Session| s.doc.tables().layers.values().filter(|l| l.visible).map(|l| l.name.clone()).collect::<Vec<_>>();
+    s.script("LAYISO #1 #2").unwrap();
+    assert_eq!(seen(&s), ["a", "b"]);
+    assert_eq!(s.doc.tables().layer(s.doc.tables().current_layer).name, "a");
+    s.script("LAYISO #1").unwrap();
+    assert_eq!(seen(&s), ["a"]);
+    s.script("LAYUNISO").unwrap();
+    assert_eq!(seen(&s), ["a", "b", "c"], "layer 0 was hidden before and stays so");
+    s.script("LAYUNISO").unwrap_err();
+    s.script("LAYOFF #2\nLAYLOCK #1\nLAYMCUR #3").unwrap();
+    assert_eq!(seen(&s), ["a", "c"]);
+    assert!(s.doc.tables().layer(s.doc.get(1).unwrap().props.layer).locked);
+    s.script("LAYULK #1").unwrap();
+    assert!(!s.doc.tables().layer(s.doc.get(1).unwrap().props.layer).locked);
+    assert_eq!(s.doc.tables().layer(s.doc.tables().current_layer).name, "c");
+}
+
+#[test]
+fn many_objects_at_once() {
+    use fields::{Field, common, set};
+    let mut s = run("TEXT 0,0 5 0 a\nTEXT 0,9 7 0 b\nCIRCLE 0,0 3\nCIRCLE 0,0 3");
+    let c = common(&s.doc, &[1, 2]);
+    assert!(c.contains(&(Field::Height, None)) && c.contains(&(Field::WidthFactor, Some(Value::Num(1.)))));
+    assert_eq!(common(&s.doc, &[3, 4]), [(Field::Radius, Some(Value::Num(3.)))]);
+    assert_eq!(common(&s.doc, &[1, 3]), []);
+    assert_eq!(s.edit("CHPROP", |d| set(d, &[1, 2], Field::Height, &Value::Num(6.))), 2);
+    assert!(common(&s.doc, &[1, 2]).contains(&(Field::Height, Some(Value::Num(6.)))));
+    assert_eq!(set(&mut s.doc, &[3, 4], Field::Radius, &Value::Num(-1.)), 0, "no invalid objects");
+}
+
+#[test]
+fn arranging() {
+    let start = "RECTANG 0,0 10,10\nRECTANG 30,5 50,25\nRECTANG 100,-7 110,3\n";
+    let boxes = |s: &Session| kinds(s).iter().map(|k| s.doc.bbox_of(k).min).map(|p| (p.x, p.y)).collect::<Vec<_>>();
+    assert_eq!(boxes(&run(&format!("{start}ARRANGE ALL _ B"))), [(0., -7.), (30., -7.), (100., -7.)]);
+    assert_eq!(boxes(&run(&format!("{start}ARRANGE ALL _ L #2"))), [(30., 0.), (30., 5.), (30., -7.)]);
+    assert_eq!(boxes(&run(&format!("{start}ARRANGE #1 #3 _ C #2"))), [(0., 10.), (30., 5.), (100., 10.)]);
+    // Gaps: 110 - 40 = 70 for two of them.
+    assert_eq!(boxes(&run(&format!("{start}DISTRIBUTE ALL _ H"))), [(0., 0.), (45., 5.), (100., -7.)]);
+    assert_eq!(boxes(&run(&format!("{start}DISTRIBUTE ALL _ H 5"))), [(0., 0.), (15., 5.), (40., -7.)]);
+    assert_eq!(boxes(&run(&format!("{start}DISTRIBUTE ALL _ H C"))), [(0., 0.), (45., 5.), (100., -7.)]);
+    assert!(Session::default().script(&format!("{start}DISTRIBUTE #1 #2 _ V")).is_err());
+}
+
+#[test]
+fn old_names_still_work() {
+    for (old, name) in [
+        ("DLINE", "MLINE"), ("DDEDIT", "TEXTEDIT"), ("LAYLOCK", "LAYLCK"), ("LAYUNLOCK", "LAYULK"),
+        ("DIMSET", "DIMSTYLE"), ("PRINT", "PLOT"), ("PRINTWINDOW", "PLOTWINDOW"),
+    ] {
+        assert_eq!(cmd::find(old).unwrap().name, name);
+        assert_eq!(cmd::find(name).unwrap().name, name);
+    }
+    // The width was W before, it is S in AutoCAD.
+    assert_eq!(kinds(&run("MLINE S 10 0,0 100,0")), kinds(&run("DLINE W 10 0,0 100,0")));
+}
+
+#[test]
+fn furniture_is_real_size_and_leaves_lines_whole() {
+    for scale in [1, 50] {
+        let s = run(&format!("DWGSCALE {scale}\nLINE 0,0 3000,0\nSYMBOL FU_BED_S 1500,0\nSYMBOL AR_GRID 0,5000"));
+        let size = |id| s.doc.bbox_of(&s.doc.get(id).unwrap().kind).size();
+        assert_eq!(s.doc.len(), 3, "the wall is not cut");
+        assert!(size(2).near(vec2(1000., 2000.), 1e-6), "{:?}", size(2));
+        assert!(size(3).near(vec2(8., 8.) * scale as f64, 1e-6), "{:?}", size(3));
+    }
+}
+
+#[test]
+fn walls_join() {
+    let mut s = run("MLINE W 10 -100,0 100,0\nDLINE W 10 0,-100 0,-2\nLINETYPE CENTER\nLINE -100,0 100,0");
+    let n = s.doc.len();
+    s.script("WALLJOIN -20,-20 20,20").unwrap();
+    // The lower face is in two parts now.
+    assert_eq!(s.doc.len(), n + 1);
+    assert!(matches!(s.doc.get(5).unwrap().kind, Kind::Line { a, b } if a.x == -100. && b.x == 100.), "the centre line stays");
+    let faces: f64 = kinds(&s).iter().flat_map(|k| k.curves()).map(|c| c.length()).sum();
+    assert!(close(faces, 200. + 200. + 190. + 2. * 95.), "{faces}");
+    s.undo();
+    assert_eq!(s.doc.len(), n);
+    let r = s.doc.revision();
+    let e = s.script("WALLJOIN 40,-20 60,-1").unwrap_err();
+    assert!(e.contains("pairs"), "{e}");
+    assert_eq!(s.doc.revision(), r);
+}
+
+#[test]
+fn guides() {
+    let mut s = run("LINE 0,0 10,0\nCIRCLE 200,100 5");
+    s.aperture = Some(1.0);
+    s.submit("LINE");
+    s.rest(vec2(10., 0.));
+    s.rest(vec2(200., 100.));
+    // Straight above one point.
+    let a = s.aim(vec2(10.3, 40.));
+    assert!(a.p.near(vec2(10., 40.), 1e-9) && a.along.len() == 1);
+    // Where two guides cross.
+    let a = s.aim(vec2(10.3, 99.8));
+    assert!(a.p.near(vec2(10., 100.), 1e-9) && a.along.len() == 2);
+    // A number is the distance from the point.
+    s.cursor = Some(vec2(10., 40.));
+    s.submit("25");
+    assert_eq!(s.ask().unwrap().base, Some(vec2(10., 25.)));
+    assert!(s.guides.is_empty(), "used up");
+    // Together with the direction from the last point: 45° up to x = 200.
+    s.rest(vec2(200., 100.));
+    let a = s.aim(vec2(200.2, 215.3));
+    assert!(a.p.near(vec2(200., 215.), 1e-9), "{a:?}");
+    // Ortho wins.
+    s.env.ortho = true;
+    let a = s.aim(vec2(199.7, 30.));
+    assert!(a.p.near(vec2(200., 25.), 1e-9), "{a:?}");
+    assert!(s.aim(vec2(150., 27.)).p.near(vec2(150., 25.), 1e-9));
+    s.env.tracking = false;
+    assert!(s.aim(vec2(199.7, 30.)).p.near(vec2(199.7, 25.), 1e-9));
+    s.env.tracking = true;
+    // Resting there again forgets it.
+    s.rest(vec2(200., 100.));
+    assert!(s.guides.is_empty());
+}
+
+#[test]
+fn values_and_loops() {
+    let s = run("w = 910*4\nn = 3\nFOR i IN 0..n: LINE {i*w},0 {i*w},9000\nFOR x,name IN 0,LDK {w},\"Bed room\":\n  ; the middle\n  t{x}: TEXT MC {x+w/2},4500 250 0 \"{name}\"\nEND\nMOVE t0 _ 0,0 0,100");
+    let lines: Vec<f64> = kinds(&s).iter().filter_map(|k| if let Kind::Line { a, .. } = k { Some(a.x) } else { None }).collect();
+    assert_eq!(lines, [0., 3640., 7280., 10920.]);
+    let texts: Vec<_> = kinds(&s).iter().filter_map(|k| if let Kind::Text(t) = k { Some((t.pos.x, t.pos.y, t.content.clone())) } else { None }).collect();
+    assert_eq!(texts, [(1820., 4600., "LDK".to_string()), (5460., 4500., "Bed room".to_string())]);
+
+    let count = |t: &str| run(t).doc.len();
+    // Steps, backwards, words, none at all, loops in loops, running totals, words of a variable.
+    assert_eq!(count("FOR x IN 0..1..0.1: POINT {x},0"), 11);
+    assert_eq!(count("FOR x IN 5..1..-2: POINT {x},0"), 3);
+    assert_eq!(count("n = 0\nFOR i IN 1..n: POINT {i},0\nPOINT 0,0"), 1);
+    assert_eq!(count("FOR i IN 1..3: FOR p IN 0,0 5,0: POINT {p.x+i},{i}"), 6);
+    assert_eq!(count("FOR i IN 1..3:\n FOR j IN 1, 2:\n  POINT {i},{j}\n END\n POINT {i},9\nEND"), 9);
+    assert_eq!(count("v = \"0 700 900\"\nx = 0\nFOR d IN {v}:\n x = x+d\n POINT {x},0\nEND\nLINE {x},0 1600,5"), 4);
+    let s = run("x = 0\nFOR d IN 5 6: x = x+d\nCIRCLE 0,0 {x}\nr: RECTANG 10,10 30,20\np = r.tr\nFOR t IN PB1 r.bl p: TEXT {p.x},0 5 0 \"{t}\"");
+    assert!(matches!(s.doc.get(1).unwrap().kind, Kind::Circle { r, .. } if r == 11.));
+    let texts: Vec<_> = kinds(&s).iter().filter_map(|k| if let Kind::Text(t) = k { Some((t.pos.x, t.content.clone())) } else { None }).collect();
+    assert_eq!(texts, [(30., "PB1".to_string()), (30., "10,10".into()), (30., "30,20".into())]);
+}
+
+#[test]
+fn the_column_grid() {
+    let s = run(include_str!("../../../examples/column-grid.txt"));
+    let n = |f: fn(&Kind) -> bool| kinds(&s).iter().filter(|k| f(k)).count();
+    assert_eq!((n(|k| matches!(k, Kind::Polyline(_))), n(|k| matches!(k, Kind::Text(_))), n(|k| matches!(k, Kind::Dimension(_)))), (18, 6 + 3 + 18, 9));
+}
+
+#[test]
+fn ids_as_they_are_told() {
+    let mut s = run("FOR i IN 1..9\nPOINT {i},0\nEND\nERASE #2-4,7 #9 _");
+    assert_eq!(s.doc.iter().map(|(i, _)| i).collect::<Vec<_>>(), [1, 5, 6, 8]);
+    assert!(s.script("ERASE #20-30 _").is_err());
+}
+
+#[test]
+fn a_loop_is_done_or_not() {
+    let mut s = Session::default();
+    let r = s.script_kept("x", "k = 1\nLAYER M a\nCIRCLE 0,0 5\nFOR i IN 0..4:\n k = 7\n LAYER M b\n q: CIRCLE {i*10},0 {3-i}\nEND\nLINE 0,0 1,1");
+    let f = r.failed.unwrap();
+    assert_eq!((f.line, f.from, r.lines, s.doc.len()), (7, Some(4), 2, 1));
+    assert_eq!((f.text.as_str(), &f.at[..]), ("q: CIRCLE 30,0 0", &["i=3".to_string()][..]));
+    assert!(s.doc.tables().layers.values().all(|l| l.name != "b") && !s.names.contains_key("q"));
+    assert_eq!(s.vars.keys().collect::<Vec<_>>(), ["k"]);
+    // Names are still known in the next call, and all of it is one step to undo.
+    assert!(s.script_kept("x", "FOR i IN 1..3: CIRCLE 0,{i*10} {k}").failed.is_none());
+    assert_eq!(s.doc.len(), 4);
+    s.undo();
+    assert_eq!(s.doc.len(), 1);
+    s.undo();
+    assert!(s.doc.is_empty());
+
+    for (t, e) in [
+        ("FOR i IN 1..3:\nPOINT 0,0", "no END"),
+        ("END", "no loop"),
+        ("FOR i = 1 TO 3", "FOR i IN"),
+        ("FOR i IN 1..3 POINT 0,0", "no END"),
+        ("FOR i IN 1..1e12: POINT 0,0", "steps"),
+        ("FOR i IN 1..3..0: POINT 0,0", "steps"),
+        ("FOR i IN 1..200: FOR j IN 1..200: x = 1", "steps"),
+        ("FOR i IN 0,1,2: POINT {i},0", "blanks"),
+        ("FOR x,y IN 1,2 3: POINT {x},{y}", "3 should be 2 values"),
+        ("w = widht/2", "Nothing is called widht"),
+        ("w = Kitchen plan", "Kitchen"),
+        ("TEXT XX 0,0 5 0 a", "Not a point"),
+        ("POINT {q},0", "Nothing is called q"),
+        ("FOR i IN 1..n: POINT 0,0", "Nothing is called n"),
+    ] {
+        let mut s = Session::default();
+        let m = s.script(t).unwrap_err();
+        assert!(m.contains(e) && s.doc.is_empty(), "{t}: {m}");
+    }
+}
+
+/// The order of the input is that of AutoCAD's command line.
+#[test]
+fn as_on_the_autocad_command_line() {
+    let one = |s: &str| kinds(&run(s)).last().cloned().unwrap();
+    let arc = |s: &str| match one(s) {
+        Kind::Arc { c, r, start, sweep } => (c, r, start.to_degrees(), sweep.to_degrees()),
+        k => panic!("{s}: {k:?}"),
+    };
+    let same = |a: (Vec2, f64, f64, f64), b: (Vec2, f64, f64, f64)| assert!(a.0.near(b.0, 1e-9) && close(a.1, b.1) && close(a.2, b.2) && close(a.3, b.3), "{a:?} {b:?}");
+    let quarter = (vec2(0., 0.), 10., 0., 90.);
+    for s in ["ARC C 0,0 10,0 0,10", "ARC C 0,0 10,0 A 90", "ARC 10,0 C 0,0 0,10", "ARC 10,0 E 0,10 0,0", "ARC 10,0 E 0,10 A 90", "ARC 10,0 E 0,10 D 90", "ARC 10,0 E 0,10 R 10", "ARC C 0,0 10,0 L 10*sqrt(2)"] {
+        same(arc(s), quarter);
+    }
+    same(arc("ARC 10,0 E 0,10 R -10"), (vec2(10., 10.), 10., 270., 270.));
+    same(arc("ARC 0,10 E 10,0 A -90"), quarter);
+
+    let flat = one("ELLIPSE C 10,0 30,0 5");
+    assert_eq!(one("ELLIPSE -10,0 30,0 5"), flat);
+    assert!(close(one("POLYGON 6 E 0,0 10,0").bbox().size().y, 10. * 3f64.sqrt()));
+
+    let s = run("CIRCLE 0,0 1\n-ARRAY ALL  _ R 2 3 100 10");
+    assert!(s.doc.extents().max.near(vec2(21., 101.), 1e-9));
+    let s = run("LINE 0,0 1,1\nBLOCK b 0,0 ALL _\nERASE ALL _\nINSERT b 0,0 2 3 0\nINSERT b S 5 10,0 0");
+    assert!(s.doc.extents().max.near(vec2(15., 5.), 1e-9) && kinds(&s)[0].bbox().is_empty() == kinds(&s)[1].bbox().is_empty());
+    let s = run("RECTANG 0,0 10,10\nHATCH P ANSI31 2 45 5,5\nHATCH P SOLID S #1 _");
+    assert!(matches!(&kinds(&s)[1], Kind::Hatch(h) if matches!(&h.fill, HatchFill::Pattern { scale, angle, .. } if close(*scale, 2.) && close(angle.to_degrees(), 45.))));
+    assert!(matches!(&kinds(&s)[2], Kind::Hatch(h) if h.fill == HatchFill::Solid));
+    assert_eq!(run("RECTANG 0,0 10,10\nSTRETCH C 5,-5 15,15 _ 0,0 5,0").doc.extents().max, vec2(15., 10.));
+    assert_eq!(run("LINE 0,0 10,0\nBREAK #1 F 2,0 4,0").doc.len(), 2);
+    assert!(said(&run("AREA 0,0 10,0 10,20"), "Area 100 ") && said(&run("RECTANG 0,0 10,10\nAREA 5,5"), "Area 100 "));
+
+    let s = run("-LAYER M a N b,c C 1 a,b LW 0.5 * OFF c LO b\nLINE 0,0 1,0");
+    let t = s.doc.tables();
+    let l = |n: &str| t.layer(t.layer_by_name(n).unwrap()).clone();
+    assert_eq!((l("a").color, l("b").color, l("c").color), (Color::Aci(1), Color::Aci(1), Color::Aci(7)));
+    assert!(l("c").weight == Some(50) && !l("c").visible && l("b").locked && l("a").visible);
+    assert_eq!(&*l("a").name, &*t.layer(t.current_layer).name);
+    assert!(find("XREF").unwrap().name == "XATTACH" && find("T").unwrap().name == "MTEXT");
+}
+
+#[test]
+fn dim_fits_the_object() {
+    let label = |s: &str| -> Vec<String> { kinds(&run(s)).iter().filter_map(|k| if let Kind::Dimension(d) = k { Some(d.label()) } else { None }).collect() };
+    let draw = "LINE 0,0 30,40\nLINE 0,0 50,0\nCIRCLE 100,0 10\nARC C 200,0 220,0 200,20\nRECTANG 300,0 340,20\n";
+    let dims = |s: &str| label(&format!("{draw}{s}"));
+    // Beside a slanted line its length, above it its width.
+    assert_eq!(dims("DIM #1 0,30"), ["50"]);
+    assert_eq!(dims("DIM #1 15,90"), ["30"]);
+    assert_eq!(dims("DIM #2 25,-10 #3 120,10 #4 230,20"), ["50", "φ20", "R20"]);
+    assert_eq!(dims("DIM #3 R 120,10 #2 T \"<> A\" 25,-10"), ["R10", "50 A"]);
+    assert_eq!(dims("DIM #1 #2 30,10"), ["53.13°"]);
+    // Coordinates are points even where something is.
+    assert_eq!(dims("DIM 0,0 50,0 25,-10"), ["50"]);
+    assert_eq!(dims("DIM 0,0 50,0 25,-10 C 80,0"), ["50", "30"]);
+
+    // Pointing takes the object, except at its ends.
+    let mut s = run(draw);
+    s.submit("DIM");
+    assert_eq!(s.under(vec2(20., 0.)), Some(2));
+    assert_eq!(s.under(vec2(50., 0.)), None);
+    s.click(vec2(340., 10.));
+    s.click(vec2(350., 10.));
+    s.enter();
+    assert!(matches!(kinds(&s).last(), Some(Kind::Dimension(d)) if d.label() == "20"));
+}
+
+#[test]
+fn text_in_a_box() {
+    let text = |s: &str| if let Some(Kind::Text(t)) = kinds(&run(s)).last() { t.clone() } else { panic!() };
+    let t = text("MTEXT 0,100 H 3 40,0 \"The quick brown fox\" \"jumps\"");
+    assert_eq!((t.content.as_str(), t.pos, t.height, t.valign), ("The quick brown fox\njumps", vec2(0., 100.), 3., VAlign::Top));
+    assert_eq!(text("MTEXT 0,100 H 3 J MC 20,0 \"The quick brown fox\"").content, "The quick\nbrown fox");
+    assert_eq!(text("MTEXT 0,100 H 3 J MC 20,0 \"The quick brown fox\"").pos, vec2(10., 50.));
+    // A full stop does not begin a line.
+    assert_eq!(text("MTEXT 0,0 H 3 W 20 \"図面の注記。次\"").content, "図面の注\n記。次");
+    assert_eq!(text("MTEXT 0,0 H 3 W 0 \"図面の注記を書く\"").content.lines().count(), 1);
+}
+
+#[test]
+fn the_cursor_without_a_mouse() {
+    let one = |s: &str| kinds(&run(s)).last().cloned().unwrap();
+    // The same lines, turned, wherever it stands.
+    let s = run("FOR i IN 0..3:\n  CURSOR {i*100},0 H {i*90}\n  LINE ^10,5 ^20<90\n  CIRCLE ^ 1\n  TEXT ^ 3 ^90 \"{i}\"\nEND");
+    let k = kinds(&s);
+    assert!(matches!(k[3], Kind::Line { a, b } if a.near(vec2(95., 10.), 1e-9) && b.near(vec2(80., 0.), 1e-9)), "{:?}", k[3]);
+    assert!(matches!(&k[5], Kind::Text(t) if close(geom::norm_angle(t.rotation).to_degrees(), 180.)));
+    // It stays where it is, whatever is drawn; `@` goes with what is drawn.
+    assert!(s.env.cursor.unwrap().at.near(vec2(300., 0.), 1e-9));
+
+    let mut s = run("RECTANG 0,0 100,50\nCURSOR 0,20\nLINE ^ ^F");
+    assert!(said(&s, "Cursor 0, 20, heading 0°; on #1; ahead 100 #1"), "{:?}", s.log);
+    assert_eq!(kinds(&s)[1], Kind::Line { a: vec2(0., 20.), b: vec2(100., 20.) });
+    s.script("CURSOR ^30,0 T 90").unwrap();
+    assert!(said(&s, "on #2; ahead 30 #1; to the left 30 #1; behind 20 #1; to the right 70 #1"), "{:?}", s.log);
+    s.script("p = ^10,-5\nw = 4\nCIRCLE {p} {w}\nCIRCLE {^w*2,0} 1").unwrap();
+    assert!(matches!(kinds(&s)[2], Kind::Circle { c, .. } if c.near(vec2(35., 30.), 1e-9)));
+    assert!(matches!(kinds(&s)[3], Kind::Circle { c, .. } if c.near(vec2(30., 28.), 1e-9)));
+
+    let Kind::Polyline(r) = one("CURSOR 10,0 H 90\nRECTANG ^ R ^ ^20,5") else { panic!() };
+    assert!(r.verts.len() == 4 && close(edit::area(&Kind::Polyline(r.clone())).unwrap().0, 100.) && BBox::of(r.verts.iter().map(|v| v.p)).min.near(vec2(5., 0.), 1e-9));
+
+    // A loop that fails takes the cursor back, too.
+    let at = s.env.cursor;
+    assert!(s.script("FOR i IN 0..2: CURSOR ^10 X").is_err() && s.env.cursor == at);
+    s.script("CURSOR 500,500 H 0").unwrap();
+    assert!(s.script("LINE ^ ^F").unwrap_err().contains("nothing in that direction"));
+    assert!(s.script("LINE ^ ^x").unwrap_err().contains("Not a point: ^x"));
+    s.script("CURSOR OFF").unwrap();
+    assert!(s.env.cursor.is_none());
+}
+
+fn points(s: &Session) -> Vec<Vec2> {
+    kinds(s).iter().filter_map(|k| if let Kind::Point { p } = k { Some(*p) } else { None }).collect()
+}
+fn at(p: Vec2, x: f64, y: f64) -> bool {
+    p.near(vec2(x, y), 1e-6)
+}
+
+#[test]
+fn divide_and_measure() {
+    let p = points(&run("LINE 0,0 100,0 _\nDIVIDE L 4"));
+    assert!(p.len() == 3 && at(p[0], 25., 0.) && at(p[2], 75., 0.), "{p:?}");
+    // Round the corners of a closed shape, its start included: 200 long, 50 apart.
+    let p = points(&run("RECTANG 0,0 60,40\nDIVIDE L 4"));
+    assert!(p.len() == 4 && at(p[0], 0., 0.) && at(p[1], 50., 0.) && at(p[2], 60., 40.) && at(p[3], 10., 40.), "{p:?}");
+    let p = points(&run("CIRCLE 0,0 10\nDIVIDE L 4"));
+    assert!(p.len() == 4 && at(p[1], 0., 10.), "{p:?}");
+    // Quarters of an ellipse are equally long, though not equally wide.
+    let p = points(&run("ELLIPSE C 0,0 20,0 5\nDIVIDE L 4"));
+    assert!(p.len() == 4 && p[1].near(vec2(0., 5.), 1e-4), "{p:?}");
+    // From the end nearer to the pick.
+    let p = points(&run("LINE 0,0 100,0 _\nMEASURE 90,0 30"));
+    assert!(p.len() == 3 && at(p[0], 70., 0.) && at(p[2], 10., 0.), "{p:?}");
+    let s = run("LINE 0,0 1,0 _\nBLOCK B 0,0 L _\nCIRCLE 0,0 10\nDIVIDE L B B Y 4");
+    let turned = kinds(&s).iter().filter(|k| matches!(k, Kind::Insert(i) if at(i.pos, 0., 10.) && close(i.rotation.abs(), std::f64::consts::PI))).count();
+    assert_eq!(turned, 1);
+    for bad in ["DIVIDE L 1", "DIVIDE L 2.5", "MEASURE L 0", "MEASURE L 0.0001"] {
+        assert!(Session::default().script(&format!("LINE 0,0 100,0 _\n{bad}")).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn align_moves_turns_and_scales() {
+    let ends = |s: &str| match kinds(&run(&format!("LINE 0,0 10,0 _\n{s}")))[0] {
+        Kind::Line { a, b } => (a, b),
+        _ => panic!(),
+    };
+    let (a, b) = ends("ALIGN L _ 0,0 5,5 _");
+    assert!(at(a, 5., 5.) && at(b, 15., 5.));
+    let (a, b) = ends("ALIGN L _ 0,0 5,5 10,0 5,25 N");
+    assert!(at(a, 5., 5.) && at(b, 5., 15.));
+    let (a, b) = ends("ALIGN L _ 0,0 5,5 10,0 5,25 Y");
+    assert!(at(a, 5., 5.) && at(b, 5., 25.));
+    assert!(Session::default().script("LINE 0,0 10,0 _\nALIGN L _ 0,0 5,5 0,0 5,25 Y").is_err());
+}
+
+#[test]
+fn overkill_leaves_one_of_each() {
+    // The same circle twice; a line drawn backwards; lines that overlap and that touch.
+    let s = run("CIRCLE 0,0 5\nCIRCLE 0,0 5\nLINE 0,20 10,20 _\nLINE 10,20 0,20 _\nLINE 0,30 10,30 _\nLINE 5,30 20,30 _\nLINE 30,30 20,30 _\nOVERKILL ALL _ _");
+    let k = kinds(&s);
+    assert_eq!(k.len(), 3, "{k:?}");
+    assert!(matches!(k[2], Kind::Line { a, b } if at(a, 0., 30.) && at(b, 30., 30.)), "{k:?}");
+    assert!(said(&s, "2 duplicates deleted, 2 objects combined"));
+    // One UNDO brings all back.
+    let mut s = s;
+    s.script("UNDO").unwrap();
+    assert_eq!(kinds(&s).len(), 7);
+    let left = |script: &str| kinds(&run(script));
+    // Parallels, gaps and corners stay, and so does what looks different.
+    assert_eq!(left("LINE 0,0 10,0 _\nLINE 0,0.01 10,0.01 _\nLINE 11,0 20,0 _\nLINE 10,0 10,9 _\nOVERKILL ALL _ _").len(), 4);
+    assert_eq!(left("CIRCLE 0,0 5\nCIRCLE 0,0 5\nCHPROP L _ C 1 _\nOVERKILL ALL _ _").len(), 2);
+    assert_eq!(left("LINE 0,0 10,0 _\nLINE 10,0 20,0 _\nLINE 15,0 30,0 _\nOVERKILL ALL _ E N _").len(), 2);
+    assert_eq!(left("LINE 0,0 10,0 _\nLINE 5,0 20,0 _\nOVERKILL ALL _ T N _").len(), 2);
+    assert_eq!(left("LINE 0,0 10,0 _\nLINE 0,0.01 10,0.01 _\nOVERKILL ALL _ O 0.1 _").len(), 1);
+    // Three thirds of a circle, across the angle 0.
+    let k = left("ARC C 0,0 10,0 A 120\nARC C 0,0 10<120 A 120\nARC C 0,0 10<240 A 120\nOVERKILL ALL _ _");
+    assert!(matches!(k[..], [Kind::Circle { r, .. }] if close(r, 10.)), "{k:?}");
+    let k = left("ARC C 0,0 10<-60 A 80\nARC C 0,0 10,0 A 90\nOVERKILL ALL _ _");
+    assert!(matches!(k[..], [Kind::Arc { sweep, .. }] if close(sweep.to_degrees(), 150.)), "{k:?}");
+}
+
+#[test]
+fn table_fits_its_texts() {
+    let s = run("TABLE H 6 0,0 \"部屋|面積\" \"リビング|24.5\" \"台所|9\" _");
+    let k = kinds(&s);
+    // 4 lines across, 3 down, 6 texts.
+    assert_eq!(k.len(), 13);
+    let mut size = BBox::EMPTY;
+    for k in &k {
+        size = size.union(&k.bbox());
+    }
+    assert!(close(size.size().y, 18.0) && close(size.min.x, 0.0), "{size:?}");
+    let texts: Vec<_> = k.iter().filter_map(|k| if let Kind::Text(t) = k { Some(t) } else { None }).collect();
+    assert!(texts.iter().all(|t| close(t.width, 1.0) && close(t.height, 2.5)));
+    assert!(texts.iter().any(|t| t.content == "24.5" && t.halign == HAlign::Right));
+    let s = run("TABLE W 30,40 H 6 0,0 \"a|b\" _");
+    assert!(kinds(&s).iter().any(|k| matches!(k, Kind::Line { a, b } if at(*a, 70., 0.) && at(*b, 70., -6.))));
+    assert!(Session::default().script("TABLE W 30,x 0,0 \"a|b\" _").is_err());
+}
+
+fn order(s: &Session) -> Vec<Id> {
+    s.doc.iter().map(|x| x.0).collect()
+}
+
+#[test]
+fn draw_order() {
+    let three = "CIRCLE 0,0 1\nCIRCLE 0,0 2\nCIRCLE 0,0 3\n";
+    let after = |s: &str| order(&run(&format!("{three}{s}")));
+    assert_eq!(after("DRAWORDER #1 _ F"), [2, 3, 1]);
+    assert_eq!(after("DRAWORDER #3 _"), [3, 1, 2]);
+    assert_eq!(after("DRAWORDER #2,3 _ B"), [2, 3, 1]);
+    assert_eq!(after("DRAWORDER #3 _ A #1 _"), [1, 3, 2]);
+    assert_eq!(after("DRAWORDER #3 _ U #1,2 _"), [3, 1, 2]);
+    assert_eq!(after("DRAWORDER #1 _ A #2,3 _"), [2, 3, 1]);
+    assert_eq!(after("DRAWORDER #1 _ F\nDRAWORDER #3 _ F\nDRAWORDER #2 _ B\nDRAWORDER #3 _ U #1 _"), [2, 3, 1]);
+    assert!(Session::default().script(&format!("{three}DRAWORDER #1 _ A #1 _")).is_err());
+    // What is drawn later lies on top of what was brought to the front.
+    let mut s = run(&format!("{three}DRAWORDER #1 _ F\nCIRCLE 0,0 4"));
+    let new = s.doc.last_id().unwrap();
+    assert_eq!(order(&s), [2, 3, 1, new]);
+    s.script("UNDO\nUNDO").unwrap();
+    assert_eq!(order(&s), [1, 2, 3]);
+    s.script("REDO").unwrap();
+    assert_eq!(order(&s), [2, 3, 1]);
+    // Labels name what a line has drawn, whatever lies on top.
+    s.script("x: CIRCLE 0,0 9\nERASE x _").unwrap();
+    assert_eq!(order(&s), [2, 3, 1]);
+    // Copies cover each other like the originals.
+    s.script("COPY ALL _ 0,0 50,0 _").unwrap();
+    let r: Vec<f64> = kinds(&s).iter().map(|k| if let Kind::Circle { r, .. } = k { *r } else { 0. }).collect();
+    assert_eq!(r, [2., 3., 1., 2., 3., 1.]);
+}
+
+#[test]
+fn objects_hidden_for_now() {
+    let mut s = run("CIRCLE 0,0 1\nCIRCLE 50,0 2\nCIRCLE 100,0 3\nISOLATEOBJECTS #2 _");
+    let shown = |s: &Session| s.doc.iter().filter(|(i, e)| s.doc.is_visible(*i, e)).count();
+    assert_eq!(shown(&s), 1);
+    assert!(said(&s, "2 objects are hidden"));
+    let b = s.doc.extents();
+    assert!(close(b.min.x, 48.) && close(b.max.x, 52.), "{b:?}");
+    // Not reached by ALL, by a pick or by a window. New objects show.
+    s.script("LINE 0,50 9,50 _\nERASE ALL _").unwrap();
+    assert_eq!((s.doc.len(), shown(&s)), (2, 0));
+    assert!(s.script("ERASE C -10,-10 200,10 _").is_err());
+    s.script("UNISOLATEOBJECTS").unwrap();
+    assert_eq!(shown(&s), 2);
+    assert!(s.script("UNISOLATEOBJECTS").is_err());
+    s.script("HIDEOBJECTS #1 _\nHIDEOBJECTS #3 _").unwrap();
+    assert_eq!(shown(&s), 0);
+    s.script("UNDO").unwrap();
+    assert_eq!(shown(&s), 1);
+}
+
+#[test]
+fn middle_between_two_points() {
+    let s = run("LINE M2P 0,0 10,20 100,0 _\nCIRCLE 0,0 MTP 0,0 @20,0");
+    let k = kinds(&s);
+    assert!(matches!(k[0], Kind::Line { a, b } if at(a, 5., 10.) && at(b, 100., 0.)), "{k:?}");
+    assert!(matches!(k[1], Kind::Circle { r, .. } if close(r, 10.)), "{k:?}");
+    for bad in ["LINE M2P 0,0", "LINE 0,0 M2P", "TEXT M2P 0,0 x"] {
+        assert!(Session::default().script(bad).is_err(), "{bad}");
+    }
+    // By hand: the preview goes to the middle, and U takes back only the question.
+    let mut s = Session::default();
+    s.start(find("LINE").unwrap());
+    s.submit("0,0");
+    s.submit("M2P");
+    assert!(s.preview(vec2(9., 9.)).shown.is_empty());
+    s.click(vec2(10., 0.));
+    assert_eq!(s.ask().unwrap().base, Some(vec2(10., 0.)));
+    let p = s.preview(vec2(10., 10.)).shown;
+    assert!(matches!(p[..], [Entity { kind: Kind::Line { b, .. }, .. }] if at(b, 10., 5.)), "{p:?}");
+    s.submit("U");
+    s.click(vec2(3., 0.));
+    s.enter();
+    assert!(matches!(kinds(&s)[..], [Kind::Line { b, .. }] if at(b, 3., 0.)));
+}
+
+#[test]
+fn going_through_objects_on_one_another() {
+    let mut s = run("LINE 0,0 10,0 _\nLINE 0,0 10,0 _\nLINE 5,-5 5,5 _\nLINE 0,50 10,50 _");
+    s.aperture = Some(1.0);
+    let p = vec2(5., 0.);
+    assert_eq!((s.under(p), s.stacked(p)), (Some(3), Some((1, 3))));
+    s.next_under(p);
+    assert_eq!((s.under(p), s.stacked(p)), (Some(2), Some((2, 3))));
+    s.next_under(vec2(5.1, 0.));
+    assert_eq!(s.under(p), Some(1));
+    // A command takes the same one, and elsewhere it starts from the top again.
+    s.start(find("ERASE").unwrap());
+    s.click(p);
+    s.enter();
+    assert_eq!(order(&s), [2, 3, 4]);
+    assert_eq!(s.stacked(vec2(1., 50.)), None);
+    assert_eq!(s.under(vec2(1., 0.)), Some(2));
+    s.next_under(vec2(1., 50.));
+    assert_eq!(s.under(vec2(1., 50.)), Some(4));
+}
+
+fn views(s: &Session) -> Vec<Viewport> {
+    s.doc.iter().filter_map(|(_, e)| if let Kind::Viewport(v) = &e.kind { Some((**v).clone()) } else { None }).collect()
+}
+fn layouts(s: &Session) -> Vec<&str> {
+    s.doc.tables().layouts.iter().map(|l| l.name.as_str()).collect()
+}
+
+#[test]
+fn layouts_are_made_copied_renamed_and_deleted() {
+    let mut s = run("PAPER A3\nLINE 0,0 9,0\nLAYOUT N Plan\nLAYOUT N \"\"\nLAYOUT C Plan _\nLAYOUT R Plan plan");
+    assert_eq!((layouts(&s), s.doc.space(), s.doc.len()), (vec!["plan", "Plan (2)", "Layout1"], MODEL, 1));
+    // Going there is not a change, and each has its own sheet and objects.
+    let (revision, undo) = (s.doc.revision(), s.doc.can_undo());
+    s.script("LAYOUT S PLAN").unwrap();
+    assert_eq!((s.doc.revision(), s.doc.can_undo(), s.doc.len()), (revision, undo, 0));
+    s.script("PAPER A1\nCIRCLE 5,5 1\nCIRCLE 9,9 1").unwrap();
+    assert_eq!((s.doc.settings().paper, s.doc.settings().scale), ((841., 594.), 1.));
+    s.script("LAYOUT ?").unwrap();
+    assert!(said(&s, "plan: 841 x 594 mm, 2 objects") && said(&s, "Layout1: 420 x 297 mm, 0 objects"));
+    s.script("MODEL").unwrap();
+    assert_eq!((s.doc.settings().paper, s.doc.len()), ((420., 297.), 1));
+    // Undo goes to where it was done.
+    s.script("UNDO").unwrap();
+    assert_eq!((s.doc.len(), s.doc.tables().layout(s.doc.space()).unwrap().name.as_str()), (1, "plan"));
+    // Deleting the one that is shown leads back to the model, and can be undone.
+    s.script("LAYOUT D plan").unwrap();
+    assert_eq!((layouts(&s), s.doc.space(), s.doc.total()), (vec!["Plan (2)", "Layout1"], MODEL, 1));
+    s.script("UNDO").unwrap();
+    assert_eq!((layouts(&s).len(), s.doc.total()), (3, 2));
+    for bad in ["LAYOUT N PLAN", "LAYOUT N Model", "LAYOUT N a/b", "LAYOUT N \"  \"", "LAYOUT S nowhere", "LAYOUT D Model", "LAYOUT R plan Layout1", "LAYOUT X"] {
+        assert!(s.script(bad).is_err(), "{bad}");
+        assert_eq!(layouts(&s).len(), 3, "{bad}");
+    }
+    assert!(Session::default().script("LAYOUT D _").is_err());
+    let many: String = (0..260).map(|i| format!("LAYOUT N L{i}\n")).collect();
+    assert!(Session::default().script(&many).unwrap_err().contains("255"));
+}
+
+#[test]
+fn viewports_show_the_model_in_a_usual_scale() {
+    // 9000 x 6000 on A3 less 10 mm at each side: 400 x 277, so 1:22.5 and 1:21.7, next 1:25.
+    let mut s = run("RECTANG 0,0 9000,6000\nLAYOUT N A\nLAYOUT S A\nMVIEW F");
+    let v = views(&s).remove(0);
+    assert!(close(v.scale, 25.) && close(v.width, 400.) && close(v.height, 277.) && at(v.center, 210., 148.5) && at(v.target, 4500., 3000.), "{v:?}");
+    assert!(at(v.map().apply(vec2(0., 0.)), 210. - 180., 148.5 - 120.));
+    // Its frame does not print.
+    let l = s.doc.tables().layer(s.doc.iter().next().unwrap().1.props.layer);
+    assert_eq!((l.name.as_str(), l.plot), ("VIEWPORT", false));
+    // Two corners, a given scale, and a part of the model at 1:20: 2000 x 1000 is 100 x 50.
+    s.script("MVIEW S 50 20,20 120,80\nMVIEW NE 0,0 2000,1000 S 20 200,100").unwrap();
+    let v = views(&s);
+    assert!(close(v[1].scale, 50.) && close(v[1].width, 100.) && close(v[1].height, 60.), "{:?}", v[1]);
+    assert!(close(v[2].scale, 20.) && at(v[2].frame().min, 200., 100.) && at(v[2].frame().max, 300., 150.) && at(v[2].target, 1000., 500.), "{:?}", v[2]);
+    assert_ne!(s.doc.space(), MODEL);
+    // Properties, and what a viewport does when it is moved or scaled.
+    let id = s.doc.last_id().unwrap();
+    s.script(&format!("MOVE #{id} _ 0,0 10,0\nSCALE #{id} _ 210,100 2")).unwrap();
+    let v = views(&s).remove(2);
+    assert!(close(v.scale, 20.) && close(v.width, 200.) && at(v.frame().min, 210., 100.) && at(v.target, 1000., 500.), "{v:?}");
+    s.script(&format!("LAYER N walls,doors\nMVIEW OFF #{id} _\nVPLAYER F walls,doors #{id} _\nVPLAYER T doors ALL _")).unwrap();
+    let v = views(&s).remove(2);
+    assert!(v.off && v.frozen == [s.doc.tables().layer_by_name("walls").unwrap()]);
+    assert!(s.script("LAYER DEL walls").is_err(), "a viewport needs it");
+    s.script("PURGE").unwrap();
+    assert!(s.doc.tables().layer_by_name("walls").is_some() && s.doc.tables().layer_by_name("doors").is_none());
+    // Nothing of this in the model or in a block.
+    for bad in ["MODEL\nMVIEW F", "MODEL\nVPLAYER F 0 ALL _", "LAYOUT S A\nBLOCK b 0,0 ALL _", "CIRCLE 0,0 1\nVPLAYER F 0 L _", "MVIEW S 0 0,0 9,9", "MVIEW 5,5 5,9"] {
+        assert!(s.script_atomic("t", bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn the_example_with_layouts() {
+    let s = run(include_str!("../../../examples/layouts.txt"));
+    assert_eq!(layouts(&s), ["Plan", "Small"]);
+    assert!(close(views(&s)[0].scale, 50.));
+}
+
+#[test]
+fn a_viewport_by_hand_goes_through_the_model() {
+    let mut s = run("RECTANG 0,0 900,600\nLAYOUT N A\nLAYOUT S A");
+    let sheet = s.doc.space();
+    s.start(find("MVIEW").unwrap());
+    s.submit("NE");
+    assert_eq!(s.doc.space(), MODEL);
+    s.click(vec2(0., 0.));
+    s.click(vec2(300., 200.));
+    // Back on the sheet; the preview shows it at the pointer, and escape leaves nothing.
+    assert_eq!(s.doc.space(), sheet);
+    let p = s.preview(vec2(50., 50.)).shown;
+    assert!(matches!(&p[..], [Entity { kind: Kind::Viewport(v), .. }] if at(v.frame().min, 50., 50.)), "{p:?}");
+    s.cancel();
+    assert_eq!((s.doc.space(), s.doc.len()), (sheet, 0));
+    s.start(find("MVIEW").unwrap());
+    s.submit("NE");
+    s.cancel();
+    assert_eq!(s.doc.space(), sheet);
+}
+
+#[test]
+fn sheets_have_their_own_frame_and_one_scale() {
+    let cells = |s: &Session| s.doc.iter().filter_map(|(_, e)| if let Kind::Text(t) = &e.kind { Some(t.content.clone()) } else { None }).collect::<Vec<_>>();
+    let mut s = run("DWGSCALE 100\nSYMBOL PL T PL1 0,0\nLAYOUT N A\nLAYOUT S A\nMVIEW S 50 10,10 100,100\nFRAME t n a");
+    assert!(cells(&s).contains(&"1:50".to_string()), "{:?}", cells(&s));
+    // 10 mm inside A3 at 1:1, not at the scale of the model.
+    assert!(s.doc.iter().any(|(_, e)| matches!(&e.kind, Kind::Polyline(p) if p.closed && at(p.verts[2].p, 410., 287.))));
+    s.script("UNDO\nMVIEW S 20 110,10 200,100\nFRAME t n a").unwrap();
+    assert!(cells(&s).contains(&"As shown".to_string()));
+    assert!(s.script("DWGSCALE 50").unwrap_err().contains("1:1"));
+    // The devices are in the model.
+    s.script("PARTS 10,280").unwrap();
+    assert!(cells(&s).contains(&"PL1".to_string()), "{:?}", cells(&s));
+    // Viewports do not go into the model with the clipboard, other things do.
+    s.script("COPYCLIP ALL _\nMODEL").unwrap();
+    assert!(s.script("PASTECLIP 0,0").is_err());
+}
+
+fn length(k: &Kind) -> f64 {
+    k.curves().iter().map(|c| c.length()).sum()
+}
+fn texts(s: &Session) -> Vec<String> {
+    s.doc.iter().filter_map(|(_, e)| if let Kind::Text(t) = &e.kind { Some(t.content.clone()) } else { None }).collect()
+}
+fn layer_of(s: &Session, id: Id) -> String {
+    s.doc.tables().layer(s.doc.get(id).unwrap().props.layer).name.to_string()
+}
+
+#[test]
+fn lines_without_end() {
+    let s = run("XLINE H 0,5 0,9 _\nXLINE B 0,0 10,0 0,10 _\nRAY 0,0 0,10 _\nLINE 0,0 100,0\nXLINE O 7 50,0 50,5 _");
+    let v: Vec<(Vec2, Vec2, bool)> = kinds(&s).iter().filter_map(|k| if let Kind::Ray { p, d, both } = k { Some((*p, *d, *both)) } else { None }).collect();
+    assert_eq!(v.len(), 5);
+    assert!(at(v[0].0, 0., 5.) && v[0].1.cross(vec2(1., 0.)).abs() < 1e-9 && at(v[1].0, 0., 9.));
+    // Half of a right angle.
+    assert!(close(v[2].1.x.abs(), 0.5f64.sqrt()) && close(v[2].1.x, v[2].1.y) && v[2].2);
+    assert!(!v[3].2 && at(v[3].1, 0., 1.));
+    assert!(close(v[4].0.y, 7.));
+    // They do not make the drawing larger, and the rest of one has an end.
+    assert_eq!(s.doc.extents(), BBox::new(Vec2::ZERO, vec2(100., 0.)));
+    let s = run("XLINE H 0,0 _\nLINE 10,-5 10,5\nTRIM 20,0");
+    assert!(kinds(&s).iter().any(|k| matches!(k, Kind::Ray { p, d, both: false } if at(*p, 10., 0.) && d.x < 0.0)), "{:?}", kinds(&s));
+}
+
+#[test]
+fn more_shapes() {
+    // A ring of half the width at the middle radius: area pi (10² - 5²).
+    let s = run("DONUT 10 20 0,0 _");
+    assert!(matches!(&kinds(&s)[..], [Kind::Polyline(p)] if close(p.width, 5.) && p.closed && close(length(&Kind::Polyline(p.clone())), 15. * std::f64::consts::PI)));
+    assert_eq!(s.doc.extents(), BBox::new(vec2(-10., -10.), vec2(10., 10.)));
+    assert!(Session::default().script("DONUT 20 10 0,0").is_err());
+
+    let s = run("REVCLOUD A 10 0,0 100,50");
+    let Kind::Polyline(p) = &kinds(&s)[0] else { panic!() };
+    assert!(p.closed && p.verts.iter().all(|v| v.bulge != 0.0) && s.doc.extents().contains_box(&BBox::new(vec2(0., 0.), vec2(100., 50.))));
+
+    let s = run("RECTANG 0,0 100,50\nCIRCLE 50,25 10\nBOUNDARY 5,5 _");
+    let new: Vec<f64> = kinds(&s)[2..].iter().map(length).collect();
+    assert_eq!(new.len(), 2);
+    assert!(close(new[0], 300.) && close(new[1], 20. * std::f64::consts::PI));
+
+    let s = run("RECTANG 0,0 5000,4000\nROOMTAG 100,100 \"LDK\"");
+    assert!(texts(&s).iter().any(|t| t.contains("LDK") && t.contains("20.0")), "{:?}", texts(&s));
+
+    let s = run("WIPEOUT 0,0 10,0 10,10 _\nRECTANG 20,0 30,10\nWIPEOUT P #2 Y");
+    assert!(kinds(&s).iter().all(|k| matches!(k, Kind::Hatch(h) if h.fill == HatchFill::Mask)) && s.doc.len() == 2);
+
+    let s = run("RECTANG F 5 0,0 20,10\nRECTANG F 0 C 2 2 30,0 50,10\nRECTANG C 0 0 W 1 60,0 D 7 3");
+    let v = kinds(&s);
+    assert!(close(length(&v[0]), 20. + 10. * std::f64::consts::PI));
+    assert!(close(length(&v[1]), 60. - 16. + 8. * 2f64.sqrt()));
+    assert!(matches!(&v[2], Kind::Polyline(p) if p.width == 1.0) && close(length(&v[2]), 20.));
+
+    // The circle in a triangle with sides 3, 4 and 5 has a radius of 1.
+    let s = run("LINE 0,0 30,0 0,40 C\nCIRCLE TTT 10,0 0,10 15,20");
+    assert!(matches!(kinds(&s)[3], Kind::Circle { c, r } if at(c, 10., 10.) && close(r, 10.)), "{:?}", kinds(&s)[3]);
+
+    // It goes on in the direction of the line.
+    let s = run("LINE 0,0 10,0\nARC _ 20,10");
+    assert!(matches!(kinds(&s)[1], Kind::Arc { c, r, .. } if at(c, 10., 10.) && close(r, 10.)));
+    let s = run("ELLIPSE A -10,0 10,0 5 0 90");
+    assert!(matches!(&kinds(&s)[0], Kind::Ellipse { .. }) && at(s.doc.extents().max, 10., 5.) && at(s.doc.extents().min, 0., 0.), "{:?}", s.doc.extents());
+}
+
+#[test]
+fn lengths_and_vertices() {
+    let after = |c: &str| length(&kinds(&run(&format!("LINE 0,0 10,0\nLENGTHEN {c} 9,0 _")))[0]);
+    assert!(close(after("DE 5"), 15.) && close(after("P 50"), 5.) && close(after("T 25"), 25.));
+    // The near end moves.
+    assert!(at(run("LINE 0,0 10,0\nLENGTHEN DE 5 1,0 _").doc.extents().min, -5., 0.));
+    let s = run("ARC C 0,0 10,0 A 90\nLENGTHEN P 200 0,10 _");
+    assert!(close(length(&kinds(&s)[0]), 10. * std::f64::consts::PI));
+
+    let one = |t: &str| if let Kind::Polyline(p) = kinds(&run(t)).remove(0) { p } else { panic!("{t}") };
+    let p = one("PLINE 0,0 10,0 10,10\nPEDIT #1 C W 2 _");
+    assert!(p.closed && p.width == 2.0);
+    let p = one("PLINE 0,0 10,0 10,10\nPEDIT #1 E 10,0 M 20,0 _");
+    assert!(at(p.verts[1].p, 20., 0.));
+    let p = one("PLINE 0,0 10,0 10,10\nPEDIT #1 E 10,0 R _");
+    assert_eq!(p.verts.len(), 2);
+    let p = one("PLINE 0,0 10,0 10,10\nPEDIT #1 E 0,0 I 5,-5 _");
+    assert!(p.verts.len() == 4 && at(p.verts[1].p, 5., -5.));
+    let p = one("PLINE 0,0 10,0 10,10\nREVERSE #1 _");
+    assert!(at(p.verts[0].p, 10., 10.));
+    let s = run("LINE 0,0 10,0\nLINE 10,0 10,10\nPEDIT #1 J #2 _ _");
+    assert!(s.doc.len() == 1 && matches!(&kinds(&s)[0], Kind::Polyline(p) if p.verts.len() == 3));
+
+    let s = run("LINE 0,0 10,0\nLINE 20,10 30,10\nBLEND 9,0 21,10");
+    let Kind::Spline(b) = &kinds(&s)[2] else { panic!() };
+    let c = Kind::Spline(b.clone()).curves();
+    assert!(at(c[0].point(0.), 10., 0.) && at(c[c.len() - 1].point(1.), 20., 10.));
+
+    // The part inside is 20 of 40.
+    let cut = |side: &str| run(&format!("CIRCLE 0,0 10\nLINE -20,0 20,0\nEXTRIM #1 {side}")).doc.iter().skip(1).map(|(_, e)| length(&e.kind)).sum::<f64>();
+    assert!(close(cut("0,0"), 20.) && close(cut("50,0"), 20.));
+    let s = run("CIRCLE 0,0 10\nLINE -20,0 20,0\nEXTRIM #1 0,0");
+    assert_eq!(s.doc.len(), 3);
+    let s = run("LINE 0,0 10,0\nBREAKATPOINT #1 4,0");
+    assert!(s.doc.len() == 2 && close(length(&kinds(&s)[0]) + length(&kinds(&s)[1]), 10.));
+
+    let s = run("CIRCLE 0,0 1\nLINE 0,0 90,0\nARRAYPATH #1 _ 1,0 4 N");
+    let x: Vec<f64> = kinds(&s).iter().filter_map(|k| if let Kind::Circle { c, .. } = k { Some(c.x) } else { None }).collect();
+    assert!(x.len() == 4 && [0., 30., 60., 90.].iter().all(|w| x.iter().any(|x| close(*x, *w))), "{x:?}");
+    let s = run("LINE 0,0 10,0\nERASE #1 _\nOOPS");
+    assert_eq!(s.doc.len(), 1);
+}
+
+#[test]
+fn texts_in_order() {
+    let t = "TEXT 0,0 5 0 \"abc\"\nTEXT 0,20 5 0 \"Def g\"\n";
+    let after = |c: &str| texts(&run(&format!("{t}{c}")));
+    assert_eq!(after("TCASE ALL _ U"), ["ABC", "DEF G"]);
+    assert_eq!(after("TCASE ALL _ T"), ["Abc", "Def G"]);
+    assert_eq!(after("TCASE ALL _ O"), ["ABC", "dEF G"]);
+    // From the top down.
+    assert_eq!(after("TCOUNT ALL _ Y 10 5 O"), ["15", "10"]);
+    assert_eq!(after("TCOUNT #1 #2 _ S 1 1 S").len(), 2);
+    let s = run(&format!("{t}SCALETEXT ALL _ 10\nTORIENT ALL _ 90"));
+    assert!(kinds(&s).iter().all(|k| matches!(k, Kind::Text(t) if t.height == 10. && close(t.rotation, std::f64::consts::FRAC_PI_2))));
+    // The words stay where they are.
+    let before = run(t).doc.extents();
+    let s = run(&format!("{t}JUSTIFYTEXT ALL _ MC"));
+    let b = s.doc.extents();
+    assert!(b.min.near(before.min, 1e-6) && b.max.near(before.max, 1e-6));
+    let s = run(&format!("{t}TXT2MTXT ALL _"));
+    assert_eq!(texts(&s), ["Def g\nabc"]);
+    let s = run("TEXT 0,0 5 0 \"abcdef\"\nTEXTFIT #1 60");
+    assert!((s.doc.extents().size().x - 60.).abs() < 0.5, "{:?}", s.doc.extents());
+}
+
+fn dims(s: &Session) -> Vec<(String, f64)> {
+    s.doc.iter().filter_map(|(_, e)| if let Kind::Dimension(d) = &e.kind { Some((d.label(), d.measurement())) } else { None }).collect()
+}
+
+#[test]
+fn more_dimensions() {
+    let v = |s: &str| dims(&run(s)).into_iter().map(|d| d.1.round()).collect::<Vec<_>>();
+    assert_eq!(v("DIMLINEAR 0,0 10,0 0,20\nDIMBASELINE 30,0 60,0 _"), [10., 30., 60.]);
+    assert_eq!(v("DIMORDINATE O 5,5 25,15 X 25,40\nDIMORDINATE 25,15 Y 50,15"), [20., 10.]);
+    let s = run("ARC C 0,0 10,0 A 90\nDIMARC #1 20,20");
+    assert!(close(dims(&s)[0].1, 5. * std::f64::consts::PI) && dims(&s)[0].0.starts_with('⌒'), "{:?}", dims(&s));
+    assert_eq!(v("LINE 0,0 10,0\nLINE 10,0 10,5\nLINE 40,0 40,9\nQDIM ALL _ 20,-20"), [10., 30.]);
+    // The second line 10 above the first.
+    let s = run("DIMLINEAR 0,0 10,0 0,20\nDIMLINEAR 0,0 30,0 0,22\nDIMSPACE #1 #2 _ 10");
+    let Kind::Dimension(d) = &kinds(&s)[1] else { panic!() };
+    assert!(d.parts().iter().any(|k| matches!(k, Kind::Line { a, b } if close(a.y, 30.) && close(b.y, 30.))), "{:?}", d.parts());
+    assert_eq!(dims(&run("DIMLINEAR 0,0 10,0 0,20\nDIMEDIT N \"2×<>\" #1 _"))[0].0, "2×10");
+    let s = run("CIRCLE 50,50 10\nCENTERMARK #1 _\nLINE 0,0 100,0\nLINE 0,10 100,10\nCENTERLINE 50,0 50,10");
+    assert!(kinds(&s).iter().any(|k| matches!(k, Kind::Line { a, b } if close(a.y, 5.) && close(b.y, 5.))));
+    assert!(s.doc.len() > 5);
+    let s = run("TOLERANCE POS 0.05 A 10,10");
+    assert!(matches!(&kinds(&s)[..], [Kind::Insert(_)]));
+    assert!(Session::default().script("TOLERANCE NONSENSE 0.1 0,0").is_err());
+}
+
+#[test]
+fn layers_all_at_once() {
+    let start = "LAYER M a\nLINE 0,0 10,0\nLAYER M b\nLINE 0,5 10,5\nLAYER S 0\nLINE 0,9 10,9\n";
+    let s = run(&format!("{start}LAYMCH #1 _ #2"));
+    assert_eq!(layer_of(&s, 1), "b");
+    let s = run(&format!("{start}LAYCUR #1 #2 _"));
+    assert!(layer_of(&s, 1) == "0" && layer_of(&s, 2) == "0");
+    let s = run(&format!("{start}COPYTOLAYER #1 _ N b 0,0 0,100"));
+    assert!(s.doc.len() == 4 && layer_of(&s, 4) == "b" && at(s.doc.extents().max, 10., 100.));
+    let s = run(&format!("{start}LAYMRG #1 _ #2"));
+    assert!(layer_of(&s, 1) == "b" && s.doc.tables().layer_by_name("a").is_none());
+    let mut s = run(&format!("{start}LAYDEL N a Y"));
+    assert!(s.doc.len() == 2 && s.doc.tables().layer_by_name("a").is_none());
+    assert!(s.script("LAYDEL N 0 Y").is_err());
+    let seen = |s: &Session| s.doc.tables().layers.values().filter(|l| l.visible).count();
+    let mut s = run(&format!("{start}LAYERSTATE S all\nLAYER OFF a,b"));
+    assert_eq!(seen(&s), 1);
+    s.script("LAYERP").unwrap();
+    assert_eq!(seen(&s), 3);
+    s.script("LAYER OFF a,b\nLAYERSTATE R all").unwrap();
+    assert_eq!(seen(&s), 3);
+    s.script("LAYER OFF a,b\nLAYON").unwrap();
+    assert_eq!(seen(&s), 3);
+    assert!(s.script("LAYERSTATE R nothing").is_err());
+    let s = run("LINE 0,0 1,1\nCHPROP #1 _ C 1 _\nSETBYLAYER #1 _");
+    assert_eq!(s.doc.get(1).unwrap().props.color, Color::ByLayer);
+}
+
+#[test]
+fn groups_and_blocks() {
+    let mut s = run("LINE 0,0 10,0\nLINE 0,5 10,5\nLINE 0,9 10,9\nGROUP #1 #2 _");
+    s.click(vec2(5., 0.));
+    assert_eq!(s.selection.iter().copied().collect::<Vec<_>>(), [1, 2]);
+    s.cancel();
+    s.selection.clear();
+    // A copy is a group of its own.
+    s.script("COPY #1 #2 _ 0,0 0,50 _").unwrap();
+    let g = |i: Id| s.doc.get(i).unwrap().props.group;
+    assert!(g(4).is_some() && g(4) == g(5) && g(4) != g(1) && g(3).is_none());
+    s.script("UNGROUP #1 _").unwrap();
+    assert!(s.doc.get(2).unwrap().props.group.is_none() && s.doc.get(4).unwrap().props.group.is_some());
+
+    let mut s = run("CIRCLE 0,0 5\nATTDEF \"no\" \"1\" 0,0 3 0\nBLOCK valve 0,0 #1 #2 _\nINSERT valve 50,0 1 1 0");
+    assert_eq!(s.doc.tables().blocks.get("valve").unwrap().attdefs.len(), 1);
+    let shown = |s: &Session| s.doc.iter().flat_map(|(_, e)| s.doc.expand(e)).filter_map(|e| if let Kind::Text(t) = e.kind { Some(t.content) } else { None }).collect::<Vec<_>>();
+    assert!(shown(&s).contains(&"1".to_string()), "{:?}", shown(&s));
+    s.script("LINE 0,0 1,0\nBLOCK other 0,0 LAST _\nINSERT valve 70,0 1 1 0\nCOUNT _").unwrap();
+    assert!(said(&s, "valve × "));
+    // Only the selected ones.
+    let last = s.doc.last_id().unwrap();
+    s.script("BLOCKREPLACE * LAST _ other").unwrap();
+    let of = |s: &Session, n: &str| kinds(s).iter().filter(|k| matches!(k, Kind::Insert(i) if &*i.block == n)).count();
+    assert!(matches!(&s.doc.get(last).unwrap().kind, Kind::Insert(i) if &*i.block == "other") && of(&s, "valve") > 0);
+    s.script("BLOCKREPLACE valve other").unwrap();
+    assert!(kinds(&s).iter().all(|k| !matches!(k, Kind::Insert(i) if &*i.block == "valve")));
+    s.script("RENAME B other new").unwrap();
+    assert!(kinds(&s).iter().any(|k| matches!(k, Kind::Insert(i) if &*i.block == "new")) && !s.doc.tables().blocks.contains_key("other"));
+}
+
+#[test]
+fn clipboard_and_measures() {
+    let s = run("LINE 0,0 10,0\nCOPYBASE 0,0 #1 _\nPASTECLIP 100,100\nPASTEORIG\nPASTEBLOCK 0,50");
+    assert!(s.doc.len() == 4 && at(s.doc.extents().max, 110., 100.));
+    assert!(matches!(kinds(&s)[3], Kind::Insert(_)));
+    let s = run("LINE 0,0 10,0\nCUTBASE 0,0 #1 _\nPASTECLIP 5,5");
+    assert!(s.doc.len() == 1 && at(s.doc.extents().min, 5., 5.));
+    // b h³ / 12 for 20 × 10: about the horizontal axis 1666.67, about the other 6666.67.
+    let s = run("RECTANG 0,0 20,10\nMASSPROP #1 _");
+    assert!(said(&s, "Area 200, perimeter 60") && said(&s, "Centroid X 10, Y 5") && said(&s, "1666.6") && said(&s, "6666.6"), "{:?}", s.log);
+    // Two of them have their centroid between them.
+    let s = run("RECTANG 0,0 10,10\nRECTANG 30,0 40,10\nMASSPROP #1 #2 _");
+    assert!(said(&s, "Area 200, perimeter 80") && said(&s, "Centroid X 20, Y 5"), "{:?}", s.log);
+    let s = run("CIRCLE 0,0 7\nMEASUREGEOM R #1\nMEASUREGEOM A 0,0 10,0 0,10");
+    assert!(said(&s, "Radius 7, diameter 14") && said(&s, "Angle 90°"));
+    let s = run("VIEW W left 0,0 10,10");
+    assert_eq!(s.doc.tables().views["left"], BBox::new(Vec2::ZERO, vec2(10., 10.)));
+    assert!(Session::default().script("VIEW R nothing").is_err());
+}
+
+#[test]
+fn from_the_sheet_to_the_model() {
+    // At 1:10, 5 mm on the sheet are 50 in the model.
+    let s = run("LINE 0,0 1000,0\nLAYOUT N A\nLAYOUT S A\nMVIEW S 10 0,0 100,100\nLINE 50,50 55,50\nCHSPACE LAST _\nMODEL");
+    assert_eq!(s.doc.count_in(MODEL), 2);
+    assert!(kinds(&s).iter().any(|k| close(length(k), 50.)), "{:?}", kinds(&s));
+    let s = run("LINE 0,0 10,0\nLINE 0,5 10,5\nBLOCK b 0,0 #1 #2 _\nINSERT b 100,0 1 1 0\nNCOPY 105,5 _ 0,0 0,50");
+    assert!(kinds(&s).iter().any(|k| matches!(k, Kind::Line { a, b } if close(a.y, 55.) && close(b.y, 55.) && close((b.x - a.x).abs(), 10.))), "{:?}", kinds(&s));
+}
+
+#[test]
+fn problems_know_their_place() {
+    let near = |b: BBox, c: BBox| b.min.near(c.min, 1e-6) && b.max.near(c.max, 1e-6);
+    // Two lines 0.2 short of each other, a line drawn twice, and a text through which it runs.
+    let s = run("LINE 0,0 50,0\nLINE 50.2,0 50.2,30\nLINE 100,100 150,100\nLINE 100,100 150,100\nTEXT 200,50 5 0 \"ABC\"\nLINE 190,52.5 240,52.5");
+    let v = check::check(&s.doc);
+    assert_eq!(v.len(), 3, "{v:#?}");
+    let of = |w: &str| v.iter().find(|p| p.english().contains(w)).unwrap_or_else(|| panic!("{w}: {v:#?}"));
+    let gap = of("they should meet");
+    assert!(gap.ids == [1, 2] && near(gap.at, BBox::new(vec2(50., 0.), vec2(50.2, 0.))), "{gap:?}");
+    let twice = of("Drawn twice");
+    assert!(twice.ids == [4] && near(twice.at, BBox::new(vec2(100., 100.), vec2(150., 100.))), "{twice:?}");
+    assert_eq!(of("is crossed by").ids, [6, 5]);
+    // Many lines through one text are one mistake.
+    let v = check::check(&run("TEXT 200,50 5 0 \"A　B\"\nLINE 190,52 240,52\nLINE 190,53 240,53").doc);
+    assert!(v.len() == 1 && v[0].ids == [2, 3, 1] && v[0].english().contains("The text \"A　B\" (#1)") && v[0].english().ends_with("crossed by #2-3"), "{v:?}");
+    // What nobody can see on paper is no gap: a thousandth of a millimetre there, 0.1 at 1:100.
+    let gaps = |scale: u32, gap: f64| check::check(&run(&format!("DWGSCALE {scale}\nLINE 0,0 500,0\nLINE {},0 {0},300", 500.0 + gap)).doc).iter().filter(|p| p.english().contains("should meet")).count();
+    assert_eq!((gaps(1, 0.05), gaps(100, 0.05), gaps(100, 0.2)), (1, 0, 1));
+    // On a layout, and with its name in front.
+    let s = run("LINE 0,0 50,0\nLAYOUT N P1\nLAYOUT S P1\nMVIEW F\nLINE 1000,0 1100,0\nMODEL");
+    let v = check::check(&s.doc);
+    let far = v.iter().find(|p| p.english().starts_with("P1: Beyond the sheet")).unwrap_or_else(|| panic!("{v:#?}"));
+    assert!(far.space != MODEL && far.at.min.x == 1000.0 && far.ids.len() == 1);
+    assert!(v.iter().all(|p| !p.at.is_empty()));
+    // Told together, looked at one by one.
+    let s = run("LINE 0,0 9,0\nLINE 0,0 9,0\nLINE 50,0 59,0\nLINE 50,0 59,0");
+    let v = check::check(&s.doc);
+    assert_eq!(v.len(), 1);
+    assert!(v[0].english().contains("place: #2,#4. Undo by ERASE #2 #4"), "{v:?}");
+    let v = v[0].clone().each(&s.doc);
+    assert_eq!(v.iter().map(|p| (p.at.min.x, p.ids[0])).collect::<Vec<_>>(), [(0.0, 2), (50.0, 4)]);
+    assert!(v[1].english().ends_with("place: #4. Undo by ERASE #4"));
+}
+
+#[test]
+fn check_as_a_command() {
+    assert!(said(&run("LINE 0,0 50,0\nCHECK"), "No problems found"));
+    assert!(said(&run("LINE 0,0 50,0\nLINE 0,0 50,0\nCHECK"), "Drawn twice in the same place: #2"));
+}
+
+/// How the right command is found, in English. Japanese is in its own test, as the language holds for the whole program.
+#[test]
+fn a_few_letters_find_the_command() {
+    let first = |q: &str, used: &[&str]| search::search(q, &used.iter().map(|s| s.to_string()).collect::<Vec<_>>()).first().map_or("", |c| c.name);
+    for (q, name) in [("l", "LINE"), ("lmc", "LAYMCUR"), ("offs", "OFFSET"), ("dimr", "DIMRADIUS"), ("tmt", "TXT2MTXT"), ("nested", "NCOPY"), ("ido", "")] {
+        assert_eq!(first(q, &[]), name, "{q}");
+    }
+    // What was used last comes first, but never before a name or short form that is typed in full.
+    assert_eq!((first("lay", &["LAYDEL", "LAYISO"]), first("lay", &["LAYISO"]), first("l", &["LAYISO"])), ("LAYDEL", "LAYISO", "LINE"));
+    // A better fit is not pushed away by an older habit.
+    assert_eq!(first("offs", &["ISOLATEOBJECTS", "ORTHO"]), "OFFSET");
+    assert!(search::search("", &[]).is_empty() && search::search("line 0,0", &[]).is_empty() && search::search("0,0", &[]).is_empty() && search::search("線、é", &[]).is_empty());
+}
+
+/// Keys with the Enter behind them, for the shortest way to each command.
+#[test]
+fn no_command_needs_many_keys() {
+    let keys = |c: &cmd::Command| {
+        let mut ways: Vec<String> = std::iter::once(&c.name).chain(c.alias).filter(|n| n.is_ascii()).flat_map(|n| (1..=n.len()).map(move |i| n[..i].to_string())).collect();
+        let n = c.name.as_bytes();
+        for i in 1..n.len() {
+            for j in i + 1..=n.len() {
+                ways.push([&n[..1], &n[i..=i], n.get(j..=j).unwrap_or_default()].concat().iter().map(|b| *b as char).collect());
+            }
+        }
+        ways.sort_by_key(|w| w.len());
+        ways.iter().find(|w| search::search(w, &[]).first().is_some_and(|f| f.name == c.name)).map_or(99, |w| w.len() + 1)
+    };
+    let all: Vec<(usize, &str)> = cmd::COMMANDS.iter().map(|c| (keys(c), c.name)).collect();
+    let long: Vec<_> = all.iter().filter(|k| k.0 > 6).collect();
+    println!("{:.2} keys on average, long: {long:?}", all.iter().map(|k| k.0).sum::<usize>() as f64 / all.len() as f64);
+    assert!(long.len() <= 5, "{long:?}");
+}
+
+#[test]
+fn the_last_change_again_on_other_objects() {
+    let ends = |s: &Session, id: Id| match s.doc.get(id).unwrap().kind {
+        Kind::Line { a, b } => (a, b),
+        ref k => panic!("{k:?}"),
+    };
+    let near = |x: (Vec2, Vec2), y: (f64, f64, f64, f64)| assert!(x.0.near(vec2(y.0, y.1), 1e-6) && x.1.near(vec2(y.2, y.3), 1e-6), "{x:?} {y:?}");
+    let mut s = run("LINE 0,0 10,0\nLINE 100,0 120,0\nLINE 200,50 210,50\nMOVE #1 _ 0,0 0,910");
+    // What is selected already is taken at once.
+    s.selection = [2].into();
+    s.submit(".");
+    assert!(s.command().is_none() && said(&s, "Repeats: Move"));
+    near(ends(&s, 2), (100., 910., 120., 910.));
+    // The next one as well, and undo takes back one of them.
+    s.script(". #3 _\nU").unwrap();
+    near(ends(&s, 3), (200., 50., 210., 50.));
+    near(ends(&s, 2), (100., 910., 120., 910.));
+    // Looking around in between changes nothing about it.
+    s.script("ZOOM E\nLIST #1 _\n. #3 _").unwrap();
+    near(ends(&s, 3), (200., 960., 210., 960.));
+    // The values can be adjusted as if it had been typed out.
+    let i = s.adjustable().unwrap().1.last().unwrap().index;
+    assert!(s.adjust(i, Value::Polar(5., 90.)));
+    near(ends(&s, 3), (200., 55., 210., 55.));
+    s.script(". #1 _").unwrap();
+    near(ends(&s, 1), (0., 915., 10., 915.));
+
+    // A base point on the object goes along to the same place of a larger one, …
+    let s = run("LINE 0,0 10,0\nLINE 100,0 120,0\nROTATE #1 _ 10,0 90\n. #2 _");
+    near(ends(&s, 2), (120., -20., 120., 0.));
+    // … one elsewhere is a place of the drawing.
+    let s = run("LINE 10,0 20,0\nLINE 0,30 0,50\nROTATE #1 _ 0,0 90\n. #2 _");
+    near(ends(&s, 2), (-30., 0., -50., 0.));
+    // The first of two selections is replaced.
+    let s = run("LINE 0,0 9,0\nLINE 0,5 9,5\nCIRCLE 50,50 5\nLAYER M A\nCIRCLE 60,60 5\nMATCHPROP #4 #1 _\n. #3 _");
+    assert!(s.doc.get(3).unwrap().props.layer == s.doc.get(4).unwrap().props.layer && s.doc.get(2).unwrap().props.layer != s.doc.get(4).unwrap().props.layer);
+    // Its other objects have to be there still.
+    let mut s = run("LINE 0,0 9,0\nLINE 0,5 9,5\nLAYER M A\nCIRCLE 60,60 5\nMATCHPROP #3 #1 _");
+    s.edit("test", |d| d.remove(3));
+    assert!(s.script(". #2 _").unwrap_err().contains("no longer there"));
+    // Picked by hand, the next object takes the place of what the command has left selected.
+    let mut s = run("LINE 0,0 10,0\nLINE 0,50 10,50\nLINE 0,90 10,90");
+    for t in ["ROTATE", "#1", "", "0,0", "90"] {
+        s.submit(t);
+    }
+    assert_eq!(s.selection, [1].into());
+    s.toggle(&[2], true);
+    s.toggle(&[3], true);
+    assert_eq!(s.selection, [2, 3].into());
+    s.submit(".");
+    near(ends(&s, 1), (0., 0., 0., 10.));
+    // Around the left end of both together. A flat line has no upper or lower end, so that is their middle, 0,70.
+    near(ends(&s, 2), (20., 70., 20., 80.));
+    near(ends(&s, 3), (-20., 70., -20., 80.));
+    // What was selected on purpose is added to.
+    s.selection.clear();
+    for t in ["SELECT", "#1", ""] {
+        s.submit(t);
+    }
+    s.toggle(&[2], true);
+    assert_eq!(s.selection, [1, 2].into());
+    // Nothing to do at first.
+    assert!(Session::default().script(".").unwrap_err().contains("Nothing to repeat"));
+}
+
+#[test]
+fn the_last_change_again_in_another_place() {
+    let s = run("RECTANG 0,0 30,10\n. 100,50\nLINE 0,0 10,0 10,5 _\n. 200,0");
+    let boxes: Vec<BBox> = s.doc.iter().map(|(_, e)| s.doc.bbox_of(&e.kind)).collect();
+    assert!(boxes[1].min.near(vec2(100., 50.), 1e-9) && boxes[1].max.near(vec2(130., 60.), 1e-9), "{boxes:?}");
+    assert_eq!(boxes.len(), 6);
+    assert!(boxes[5].max.near(vec2(210., 5.), 1e-9));
+    // Ended with Escape.
+    let mut s = Session::default();
+    s.script("CIRCLE 0,0 5").unwrap();
+    for t in ["LINE", "0,0", "10,0", "10,10"] {
+        s.submit(t);
+    }
+    s.cancel();
+    s.submit(".");
+    let p = s.preview(vec2(50., 0.));
+    assert_eq!(p.shown.len(), 2);
+    s.submit("50,0");
+    assert!(s.command().is_none() && s.doc.len() == 5);
+    // A default that was taken is kept, whatever the default is by then.
+    let mut s = run("POLYGON _ 0,0 I 10");
+    s.env.sides = 3;
+    s.script(". 50,0").unwrap();
+    assert_eq!(s.doc.iter().last().unwrap().1.kind.curves().len(), 6);
+}
+
+#[test]
+fn the_last_change_again_by_pointing() {
+    let mut s = run("LINE 0,0 100,0\nLINE 0,50 100,50\nOFFSET 7 #1 50,10 _\nLINE 500,0 500,9\nOFFSET 7 #1 50,-10 _");
+    let n = s.doc.len();
+    s.submit(".");
+    // The distance is known, the object is asked for.
+    assert_eq!(s.ask().unwrap().want, Want::Pick);
+    for t in ["#2", "50,60", ""] {
+        s.submit(t);
+    }
+    assert!(s.command().is_none() && s.doc.len() == n + 1);
+    let Kind::Line { a, .. } = s.doc.get(s.doc.last_id().unwrap()).unwrap().kind else { panic!() };
+    assert!(close(a.y, 57.));
+}
+
+#[test]
+fn commands_started_on_the_selected_object() {
+    let on = |s: &mut Session, id: Id, cmd: &str, words: &str| {
+        s.selection = [id].into();
+        s.start_on(shaku_engine::find(cmd).unwrap(), words);
+    };
+    let mut s = run("LINE 0,0 10,0\nTEXT 0,20 3 0 \"a\"\nRECTANG 0,40 20,50");
+    // The distance comes first, then the object is known.
+    on(&mut s, 1, "OFFSET", "");
+    s.submit("4");
+    s.submit("5,9");
+    assert!(matches!(s.doc.get(4).unwrap().kind, Kind::Line { a, b } if at(a, 0., 4.) && at(b, 10., 4.)), "{:?}", s.log);
+    s.cancel();
+    on(&mut s, 2, "TEXTEDIT", "");
+    s.submit("b");
+    assert!(matches!(&s.doc.get(2).unwrap().kind, Kind::Text(t) if t.content == "b"));
+    on(&mut s, 3, "AREA", "O");
+    assert!(said(&s, "Area 200"), "{:?}", s.log);
+    on(&mut s, 3, "HATCH", "S");
+    assert!(s.command().is_none() && matches!(kinds(&s).last(), Some(Kind::Hatch(_))));
+    // Its first question alone: the second object is asked for.
+    s.selection = [1, 4].into();
+    s.start_on(shaku_engine::find("DIMSPACE").unwrap(), "");
+    assert!(s.ask().is_some());
+    // Typed, a command still asks.
+    s.cancel();
+    s.selection = [1].into();
+    s.submit("OFFSET");
+    s.submit("4");
+    assert!(s.ask().is_some_and(|a| a.want == shaku_engine::Want::Pick));
+}

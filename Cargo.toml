@@ -1,0 +1,43 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+default-members = ["crates/shaku"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/sql-hkr/shaku"
+
+[workspace.dependencies]
+shaku-core = { path = "crates/shaku-core" }
+shaku-io = { path = "crates/shaku-io" }
+shaku-render = { path = "crates/shaku-render" }
+shaku-engine = { path = "crates/shaku-engine" }
+shaku-symbols = { path = "crates/shaku-symbols" }
+shaku-host = { path = "crates/shaku-host" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+encoding_rs = "0.8"
+ttf-parser = "0.25"
+lyon_tessellation = "1"
+tiny-skia = "0.12"
+flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png"] }
+eframe = { version = "0.38", features = ["persistence"] }
+rfd = "0.18"
+bytemuck = { version = "1", features = ["derive"] }
+sys-locale = "0.3"
+
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 2
+[profile.release]
+lto = "thin"
+# What people get. It takes minutes to build.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = true

@@ -1,0 +1,16 @@
+[package]
+name = "shaku-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Files, command line and MCP server of Shaku"
+
+[dependencies]
+shaku-core.workspace = true
+shaku-symbols.workspace = true
+shaku-io.workspace = true
+shaku-render.workspace = true
+shaku-engine.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,36 @@
+//! Ladder
+use super::*;
+
+#[rustfmt::skip]
+pub const SYMBOLS: &[Symbol] = &[
+    s("LD_A", Ladder, "Contact, NO  -| |-", "a接点 -| |-", "X", ContactA, "P -5 0;P 5 0;L -5 0 -1.25 0;L 1.25 0 5 0;L -1.25 -2 -1.25 2;L 1.25 -2 1.25 2"),
+    s("LD_B", Ladder, "Contact, NC  -|/|-", "b接点 -|/|-", "X", ContactB,
+        "P -5 0;P 5 0;L -5 0 -1.25 0;L 1.25 0 5 0;L -1.25 -2 -1.25 2;L 1.25 -2 1.25 2;L -2 -2 2 2"),
+    s("LD_P", Ladder, "Rising edge contact", "立上りパルス接点 -|↑|-", "X", ContactA,
+        "P -5 0;P 5 0;L -5 0 -1.75 0;L 1.75 0 5 0;L -1.75 -2 -1.75 2;L 1.75 -2 1.75 2;L 0 -1.5 0 1.5;L -0.7 0.6 0 1.5 0.7 0.6"),
+    s("LD_F", Ladder, "Falling edge contact", "立下りパルス接点 -|↓|-", "X", ContactA,
+        "P -5 0;P 5 0;L -5 0 -1.75 0;L 1.75 0 5 0;L -1.75 -2 -1.75 2;L 1.75 -2 1.75 2;L 0 1.5 0 -1.5;L -0.7 -0.6 0 -1.5 0.7 -0.6"),
+    s("LD_INV", Ladder, "Invert result", "演算結果反転", "", Other, "P -5 0;P 5 0;L -5 0 5 0;L -1.5 -2 1.5 2"),
+    s("LD_OUT", Ladder, "Coil  -( )-", "出力コイル -( )-", "Y", Coil, "P -5 0;P 5 0;L -5 0 -2.5 0;L 2.5 0 5 0;A 0 0 2.5 120 240;A 0 0 2.5 300 60"),
+    s("LD_SET", Ladder, "Set coil", "セットコイル (SET)", "Y", Coil,
+        "P -5 0;P 5 0;L -5 0 -2.5 0;L 2.5 0 5 0;A 0 0 2.5 120 240;A 0 0 2.5 300 60;T 0 0 2.2 S"),
+    s("LD_RST", Ladder, "Reset coil", "リセットコイル (RST)", "Y", Other,
+        "P -5 0;P 5 0;L -5 0 -2.5 0;L 2.5 0 5 0;A 0 0 2.5 120 240;A 0 0 2.5 300 60;T 0 0 2.2 R"),
+    s("LD_TON", Ladder, "On-delay timer", "オンディレータイマ (TON)", "T", Coil, "P -10 0;P 10 0;L -10 0 -7.5 0;L 7.5 0 10 0;R -7.5 -5 7.5 5;T 0 2.5 2.5 TON"),
+    s("LD_TOF", Ladder, "Off-delay timer", "オフディレータイマ (TOF)", "T", Coil, "P -10 0;P 10 0;L -10 0 -7.5 0;L 7.5 0 10 0;R -7.5 -5 7.5 5;T 0 2.5 2.5 TOF"),
+    s("LD_CTU", Ladder, "Up counter", "加算カウンタ (CTU)", "C", Coil, "P -10 0;P 10 0;L -10 0 -7.5 0;L 7.5 0 10 0;R -7.5 -5 7.5 5;T 0 2.5 2.5 CTU"),
+    s("LD_CTD", Ladder, "Down counter", "減算カウンタ (CTD)", "C", Coil, "P -10 0;P 10 0;L -10 0 -7.5 0;L 7.5 0 10 0;R -7.5 -5 7.5 5;T 0 2.5 2.5 CTD"),
+    s("LD_FB", Ladder, "Instruction box", "応用命令ブロック", "", Other, "P -15 0;P 15 0;L -15 0 -12.5 0;L 12.5 0 15 0;R -12.5 -5 12.5 5"),
+    s("LD_END", Ladder, "End", "エンド命令 (END)", "", Other, "P -7.5 0;P 7.5 0;L -7.5 0 -5 0;L 5 0 7.5 0;R -5 -2.5 5 2.5;T 0 0 2.5 END"),
+    s("LD_CMP", Ladder, "Compare contact", "比較接点 -[ = ]-", "", Other, "P -10 0;P 10 0;L -10 0 -7 0;L 7 0 10 0;L -6 2.5 -7 2.5 -7 -2.5 -6 -2.5;L 6 2.5 7 2.5 7 -2.5 6 -2.5;V 0 0 2.2"),
+    s("LD_PLS", Ladder, "Rising pulse coil", "立上りパルス出力 (PLS)", "M", Coil,
+        "P -5 0;P 5 0;L -5 0 -2.5 0;L 2.5 0 5 0;A 0 0 2.5 120 240;A 0 0 2.5 300 60;L 0 -1.5 0 1.5;L -0.7 0.6 0 1.5 0.7 0.6"),
+    s("LD_PLF", Ladder, "Falling pulse coil", "立下りパルス出力 (PLF)", "M", Coil,
+        "P -5 0;P 5 0;L -5 0 -2.5 0;L 2.5 0 5 0;A 0 0 2.5 120 240;A 0 0 2.5 300 60;L 0 1.5 0 -1.5;L -0.7 -0.6 0 -1.5 0.7 -0.6"),
+    s("LD_TONR", Ladder, "Retentive timer", "積算タイマ (TONR)", "ST", Coil, "P -10 0;P 10 0;L -10 0 -7.5 0;L 7.5 0 10 0;R -7.5 -5 7.5 5;T 0 2.5 2.5 TONR"),
+    s("LD_TP", Ladder, "Pulse timer", "パルスタイマ (TP)", "T", Coil, "P -10 0;P 10 0;L -10 0 -7.5 0;L 7.5 0 10 0;R -7.5 -5 7.5 5;T 0 2.5 2.5 TP"),
+    s("LD_CTUD", Ladder, "Up-down counter", "加減算カウンタ (CTUD)", "C", Coil, "P -10 0;P 10 0;L -10 0 -7.5 0;L 7.5 0 10 0;R -7.5 -5 7.5 5;T 0 2.5 2.5 CTUD"),
+    s("LD_MOV", Ladder, "Move", "転送命令 (MOV)", "", Other, "P -15 0;P 15 0;L -15 0 -12.5 0;L 12.5 0 15 0;R -12.5 -2.5 12.5 2.5;T -9 0 2.2 MOV;L -5.5 -2.5 -5.5 2.5;V 3.5 0 2.2"),
+    s("LD_MC", Ladder, "Master control", "マスタコントロール (MC)", "N", Other, "P -7.5 0;P 7.5 0;L -7.5 0 -5 0;L 5 0 7.5 0;R -5 -2.5 5 2.5;T 0 0 2.5 MC"),
+    s("LD_MCR", Ladder, "Master control reset", "マスタコントロール解除 (MCR)", "", Other, "P -7.5 0;P 7.5 0;L -7.5 0 -5 0;L 5 0 7.5 0;R -5 -2.5 5 2.5;T 0 0 2.5 MCR"),
+];

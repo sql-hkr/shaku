@@ -1,0 +1,245 @@
+//! Drawings and exports by file name.
+use shaku_core::picture::base_name;
+use shaku_core::*;
+use shaku_engine::cmd::{Clip, attach_block, drawing};
+use shaku_engine::i18n::Msg;
+use shaku_engine::{Request, Session, m};
+use shaku_io::{CUT_OFF, Error, Format, Report};
+use shaku_render::{Look, Page, pdf, png, raster, svg};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// Extensions of drawings that can be read, also written, and those that are output only.
+pub const READABLE: [&str; 4] = ["shaku", "jww", "dxf", "dwg"];
+pub const DRAWINGS: [&str; 3] = ["shaku", "jww", "dxf"];
+pub const EXPORTS: [&str; 3] = ["pdf", "svg", "png"];
+
+/// Longer side of exported pictures in pixels.
+pub const PNG_SIZE: u32 = 3200;
+
+pub fn open(path: &Path) -> Result<(Document, Report), Error> {
+    let _p = prof::span("open");
+    let (mut doc, report) = shaku_io::load(path)?;
+    shaku_symbols::restore(&mut doc);
+    let dir = path.parent().unwrap_or(Path::new("."));
+    // Formats that only name their pictures have them in the same folder.
+    let missing: Vec<String> = doc.images().filter(|i| doc.tables().pictures.get(&i.file).is_none()).map(|i| base_name(&i.file).to_string()).collect();
+    for n in missing {
+        if doc.tables().pictures.get(&n).is_none()
+            && let Some(p) = std::fs::read(dir.join(&n)).ok().map(|d| Picture::new(&*n, d)).filter(|p| p.is_known())
+        {
+            doc.tables_mut().pictures.files.push(p);
+        }
+    }
+    Ok((doc, report))
+}
+
+/// Blocks that follow another drawing get what is in it now. Names those that were not found;
+/// they stay as they were. `find` says where a file is that may be read.
+pub fn refresh(doc: &mut Document, find: impl Fn(&str) -> Option<PathBuf>) -> Vec<String> {
+    let all: Vec<(Arc<str>, String)> = doc.tables().blocks.iter().filter_map(|(n, b)| Some((n.clone(), b.source.clone()?))).collect();
+    let mut lost = vec![];
+    for (name, source) in all {
+        // Not `refresh` for these as well: two drawings may have each other attached.
+        // What was kept is better than a file that is cut off.
+        let Some((mut other, _)) = find(&source).and_then(|p| shaku_io::load(&p).ok()).filter(|x| !x.1.skipped.contains_key(CUT_OFF)) else {
+            lost.push(source);
+            continue;
+        };
+        shaku_symbols::restore(&mut other);
+        attach_block(doc, &other, &name, source);
+    }
+    lost
+}
+
+/// Where the source of a block is: as written, or next to the drawing it is used in.
+pub fn source(path: &str, drawing: Option<&Path>) -> Option<PathBuf> {
+    let p = Path::new(path);
+    let beside = drawing.and_then(|d| d.parent()).map(|d| d.join(base_name(path)));
+    [Some(p.to_path_buf()), beside].into_iter().flatten().find(|p| p.is_file())
+}
+
+/// Do what commands have asked for that takes a file, each as a step of its own. `find` turns
+/// what was typed into a path; only `agreed` is written over. Other requests are left.
+pub fn fulfil(s: &mut Session, agreed: Option<&Path>, find: impl Fn(&str) -> Result<PathBuf, String>) -> Vec<Result<Msg, String>> {
+    let (mine, rest) = std::mem::take(&mut s.requests).into_iter().partition(|r| matches!(r, Request::Write(..) | Request::Attach(..) | Request::Image(..)));
+    s.requests = rest;
+    let mine: Vec<Request> = mine;
+    mine.into_iter().map(|r| match r {
+        Request::Write(p, c) => write_part(s, &find(&p)?, &c, agreed),
+        Request::Attach(p, at, k) => attach(s, &find(&p)?, at, k),
+        Request::Image(p, at, w) => place_picture(s, &find(&p)?, at, w),
+        _ => Err(String::new()),
+    }).collect()
+}
+
+fn write_part(s: &Session, p: &Path, c: &Clip, agreed: Option<&Path>) -> Result<Msg, String> {
+    if p.exists() && agreed != Some(p) {
+        return Err(m!("{} exists already", p.display()).to_string());
+    }
+    let bytes = encode(&drawing(c, s.doc.tables().settings.clone()), p, false, Look::PAPER).map_err(|e| e.to_string())?;
+    shaku_io::write_file(p, &bytes).map_err(|e| m!("Cannot save {}: {}", p.display(), e).to_string())?;
+    Ok(m!("Wrote {}", p.display()))
+}
+
+fn attach(s: &mut Session, p: &Path, at: Vec2, k: f64) -> Result<Msg, String> {
+    let (other, r) = open(p).map_err(|e| m!("Cannot open {}: {}", p.display(), e).to_string())?;
+    let name: Arc<str> = p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into();
+    let source = p.display().to_string();
+    if s.doc.tables().blocks.get(&name).is_some_and(|b| b.source.as_ref() != Some(&source)) {
+        return Err(m!("There is another block named {}", name).to_string());
+    }
+    let n = other.count_in(MODEL);
+    s.edit("XATTACH", |d| {
+        attach_block(d, &other, &name, source);
+        d.add(Kind::Insert(Insert { sx: k, sy: k, ..Insert::new(name.clone(), at) }))
+    });
+    if !r.is_clean() {
+        return Ok(m!("Attached {} ({} objects). Not carried over: {}", name, n, skipped(&r)));
+    }
+    Ok(m!("Attached {} ({} objects)", name, n))
+}
+
+fn place_picture(s: &mut Session, p: &Path, at: Vec2, w: f64) -> Result<Msg, String> {
+    let fail = |e: String| m!("Cannot open {}: {}", p.display(), e).to_string();
+    let data = std::fs::read(p).map_err(|e| fail(e.to_string()))?;
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut new = Picture::new(&*name, data);
+    let size = raster::decoded(&new.data).ok_or_else(|| fail(m!("not a PNG, JPEG or BMP picture").to_string()))?;
+    let all = &s.doc.tables().pictures;
+    let same = all.files.iter().find(|q| q.data == new.data).cloned();
+    if same.is_none() {
+        // The same name may stand for another picture.
+        let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, "png"));
+        let mut names = (2..).map(|n| format!("{stem}-{n}.{ext}"));
+        while all.get(&new.name).is_some() {
+            new.name = names.next().unwrap_or_default();
+        }
+    }
+    let file = same.as_ref().map_or(&new.name, |q| &q.name).clone();
+    let h = w * size.height as f64 / size.width as f64;
+    s.edit("IMAGEATTACH", |d| {
+        if same.is_none() {
+            d.tables_mut().pictures.files.push(new);
+        }
+        let label = 3.0 * d.settings().scale;
+        d.add(Kind::Image(picture::Image { pos: at, width: w, height: h, rotation: 0.0, file, extra: String::new(), label, tilt: 0.0 }))
+    });
+    Ok(m!("Placed {} at {} × {}", name, crate::say::num(w), crate::say::num(h)))
+}
+
+/// The bytes of a drawing or export, going by the extension of `path`.
+pub fn encode(doc: &Document, path: &Path, r12: bool, look: Look) -> Result<Vec<u8>, Error> {
+    if let Some(f) = Format::from_path(path) {
+        return shaku_io::save_bytes(doc, if r12 && f == Format::Dxf { Format::DxfR12 } else { f });
+    }
+    let _p = prof::span("export");
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    let page = Page::of(doc);
+    match ext.as_str() {
+        "pdf" => Ok(pdf::all(doc, look)),
+        "svg" => Ok(svg::write(doc, &page, look)),
+        "png" => png::write(doc, &page, look, PNG_SIZE).ok_or_else(|| Error::Format("the picture could not be made".into())),
+        _ => Err(Error::Format(format!("cannot write \".{ext}\" files; use {}", [DRAWINGS, EXPORTS].concat().join(", ")))),
+    }
+}
+
+/// Characters that cannot be written to `path`, each once.
+pub fn lost(doc: &Document, path: &Path) -> String {
+    Format::from_path(path).map(|f| shaku_io::lost_characters(doc, f)).unwrap_or_default()
+}
+
+/// At most 20 characters of `s` with spaces between, so that a message stays readable.
+pub fn spaced(s: &str) -> String {
+    let mut v: Vec<String> = s.chars().take(20).map(String::from).collect();
+    if s.chars().nth(20).is_some() {
+        v.push("…".into());
+    }
+    v.join(" ")
+}
+
+/// `{type: count}` as readable text.
+pub fn skipped(r: &Report) -> String {
+    let one = |(k, n): (&String, &usize)| if k == CUT_OFF { reason(k) } else { format!("{} × {n}", reason(k)) };
+    r.skipped.iter().map(one).collect::<Vec<_>>().join(", ")
+}
+
+/// Object types keep the name the file gives them, everything else is translated.
+fn reason(key: &str) -> String {
+    let m = match key {
+        CUT_OFF => m!("the end of the file, which is missing (cut off?)"),
+        "invalid" => m!("damaged objects"),
+        "picture data" => m!("unreadable picture files (kept as they are)"),
+        "font of a dimension" => m!("fonts of dimension texts"),
+        "point marker shape" => m!("shapes of point markers"),
+        "viewport" => m!("viewports with a view from the side or of an unknown part"),
+        "viewport shape" => m!("viewports that are not rectangles (shown whole)"),
+        "DWG objects of unexpected length" => m!("DWG objects that were not fully understood, please check them"),
+        "invisible" => m!("invisible objects"),
+        "mesh" => m!("meshes"),
+        "external reference" => m!("external references"),
+        "changing line width" => m!("polylines of changing width"),
+        "line breaks in a text" => m!("automatic line breaks of texts"),
+        k => match k.strip_prefix("hatch pattern: ") {
+            Some(n) => m!("hatch pattern {} (drawn as ANSI31)", n),
+            None => return k.into(),
+        },
+    };
+    m.to_string()
+}
+
+/// What the format of `path` changes or leaves out; `true` marks real losses.
+pub fn changes(doc: &Document, path: &Path, r12: bool) -> Vec<(bool, Msg)> {
+    let mut out = vec![];
+    let any = |f: fn(&Kind) -> bool| doc.everywhere().any(|(_, _, e)| f(&e.kind));
+    let plain = any(|k| matches!(k, Kind::Dimension(_) | Kind::Hatch(_)));
+    match Format::from_path(path) {
+        Some(Format::Jww) => {
+            if plain {
+                out.push((false, m!("In JWW, dimensions and hatches become plain lines and texts. Keep a .shaku file to edit them later.")));
+            }
+            if !doc.used_pictures().is_empty() {
+                out.push((false, m!("Written as JWW Ver. 7.00, since the drawing holds picture files. Older versions of Jw_cad cannot open it.")));
+            }
+        }
+        Some(Format::Dxf) => {
+            if r12 && (plain || any(|k| matches!(k, Kind::Insert(i) if !i.attrs.is_empty()))) {
+                out.push((false, m!("In DXF R12, dimensions, hatches and the texts of symbols become plain lines and texts. Keep a .shaku file to edit them later.")));
+            }
+            let n = shaku_io::lost_pictures(doc, Format::Dxf);
+            if n > 0 {
+                out.push((true, m!("DXF cannot hold the picture files. Only the frames of {} images were written.", n)));
+            }
+        }
+        _ => {}
+    }
+    let format = Format::from_path(path).map(|f| if r12 && f == Format::Dxf { Format::DxfR12 } else { f });
+    let (rays, masks) = format.map_or((0, 0), |f| shaku_io::lost_objects(doc, f));
+    if rays > 0 {
+        out.push((false, m!("The format has no lines without end. {} were written as long as the drawing.", rays)));
+    }
+    if masks > 0 {
+        out.push((true, m!("The format has no wipeouts. {} were left out, and what they cover shows again.", masks)));
+    }
+    let n = format.map_or(0, |f| shaku_io::lost_fonts(doc, f));
+    if n > 0 {
+        out.push((false, m!("The font names of {} texts are not written to DXF.", n)));
+    }
+    let n = format.map_or(0, |f| shaku_io::lost_layouts(doc, f));
+    if n > 0 {
+        out.push((true, m!("The format has no layouts. Only the model was written, not the {} layouts.", n)));
+    }
+    out
+}
+
+/// Parts list for a spreadsheet: UTF-8 with a mark, so that Excel reads Japanese.
+pub fn parts_csv(doc: &Document) -> String {
+    let cell = |s: &String| {
+        // A leading = + - @ would be run as a formula.
+        let s = if s.starts_with(['=', '+', '-', '@']) { format!("'{s}") } else { s.clone() };
+        if s.contains([',', '"', '\n']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
+    };
+    let rows = shaku_engine::cmd::part_rows(doc);
+    let lines: Vec<String> = rows.iter().map(|r| r.iter().map(cell).collect::<Vec<_>>().join(",")).collect();
+    format!("\u{feff}{}\r\n", lines.join("\r\n"))
+}

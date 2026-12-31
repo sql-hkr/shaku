@@ -1,0 +1,27 @@
+; One model on two sheets: the plan at 1:50 with a corner at 1:10, and the plan alone on A4.
+; shaku run examples/layouts.txt -o plan.pdf   gives a page for each layout.
+DWGSCALE 50
+LAYER M walls
+MLINE S 150 0,0 9000,0 9000,6000 0,6000 C
+MLINE S 150 4500,0 4500,6000 _
+WALLJOIN 4200,-300 4800,300
+WALLJOIN 4200,5700 4800,6300
+LAYER M notes
+TEXT MC 2250,3000 250 0 "Living room"
+TEXT MC 6750,3000 250 0 "Kitchen"
+DIMLINEAR 0,0 9000,0 4500,-900
+DIMLINEAR 0,0 0,6000 -900,3000
+
+LAYOUT N Plan
+LAYOUT S Plan
+PAPER A2
+MVIEW S 50 20,200 260,400
+MVIEW NE -300,-300 1200,900 S 10 290,220
+VPLAYER F notes L _
+FRAME "Plan and corner" "A-1" ""
+
+LAYOUT N Small
+LAYOUT S Small
+PAPER A4
+MVIEW 20,50 277,200
+FRAME "Plan" "A-2" ""

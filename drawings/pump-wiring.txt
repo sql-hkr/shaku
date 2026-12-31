@@ -1,0 +1,71 @@
+; Control panel of the two pumps in pump-piping.txt, A2, with relays only: they take turns, and when one is overloaded the
+; other one takes over. Left the main circuit, right the control circuit; the numbers under coils and contacts are rungs.
+; To make it again:
+;   shaku --lang ja run drawings/pump-wiring.txt -o drawings/pump-wiring.shaku     (and .dxf, .jww)
+PAPER A2
+LAYER N 文字 LW 0.18 文字
+LAYER N WIRE C 150 WIRE LW 0.25 WIRE
+
+; Control circuit. LC are the level relays of the electrodes, X auxiliary relays, KR1 a relay that changes over each time
+CIRCUIT 218,395 160 1 "WL:WL1" "SS:SS1 B:LC1 COIL:X1" "B:X1 COIL_LATCH:KR1" "(A:X1 (B:KR1 | A:X3) | SS:SS1 PB_B:PB2 (PB_A:PB1 | A:MC1)) A:X6 THR_B:THR1 COIL:MC1" "(A:X1 (A:KR1 | A:X2) | SS:SS1 PB_B:PB4 (PB_A:PB3 | A:MC2)) A:X6 THR_B:THR2 COIL:MC2" "THR_A:THR1 COIL:X2" "THR_A:THR2 COIL:X3" "A:MC1 RL:RL1" "A:MC2 RL:RL2" "A:X2 OL:OL1" "A:X3 OL:OL2"
+CIRCUIT 415,395 135 12 "COIL:LC1" "COIL:LC2" "COIL:LC3" "COIL:LC4" "COIL:LC5" "A:LC4 COIL:X6" "(B:LC2 | A:LC3 | B:X6 | A:LC5) COIL_TON:T1" "TON_A:T1 COIL:X4" "A:X4 OL:OL3" "(A:X2 | A:X3 | A:X4) (PB_A:PB5 | A:X5) COIL:X5" "(A:X2 | A:X3 | A:X4) B:X5 BZ:BZ1"
+LAYER S 文字
+FOR x,t IN 218,R1 378,S1 415,R1 550,S1: TEXT MC {x},398 3 0 "{t}"
+; What each rung is for
+FOR x,y,t IN 237,352.5,自動 230.5,282.5,手動 230.5,217.5,手動: TEXT MC {x},{y} 2.2 0 "{t}"
+FOR d,t IN 15,電源表示 35,揚水指令 55,交互切換 75,No.1ポンプ 140,No.2ポンプ 205,No.1過負荷 225,No.2過負荷 245,No.1運転表示 265,No.2運転表示 285,No.1故障表示 305,No.2故障表示: TEXT ML 380,{395-d} 2.5 0 "{t}"
+FOR d,t IN 15,"TK-2 揚水（E2、E3）" 35,"TK-2 減水（E4）" 55,"TK-2 満水（E1）" 75,"TK-1 減水（E2、E3）" 95,"TK-1 満水（E1）" 115,"TK-1 水位正常" 135,"水位異常検出（5秒）" 200,水位異常 220,水位異常表示 240,ブザー停止 290,警報ブザー: TEXT ML 552,{395-d} 2.5 0 "{t}"
+COILREF
+
+; After the references, as these contacts stand on no rung. Main circuit: earth leakage breaker, then breaker, contactor, thermal relay and motor of each pump
+SYMBOL SEQ_ELB3 T ELCB1 V "30AF/30AT 30mA" S 1.5 95,365
+FOR x,t IN 87.5,R 95,S 102.5,T:
+  WIRE {x},385 {x},372.5
+  TEXT MC {x},389 3.5 0 "{t}"
+END
+TEXT MC 95,396 3 0 "電源 三相3線式 200V 50/60Hz"
+WIRE 87.5,357.5 87.5,340
+WIRE 95,357.5 95,335
+WIRE 102.5,357.5 102.5,330
+WIRE 52.5,340 176.25,340
+WIRE 60,335 168.75,335
+WIRE 67.5,330 137.5,330
+FOR n,x IN 1,60 2,130:
+  FOR d,y IN -7.5,340 0,335 7.5,330:
+    WIRE {x+d},{y} {x+d},317.5
+    WIRE {x+d},302.5 {x+d},292.5
+    WIRE {x+d},277.5 {x+d},267.5
+    WIRE {x+d},252.5 {x+d},236.25
+  END
+  SYMBOL SEQ_MCCB3 T "MCCB{n}" V "30AF/30AT" S 1.5 {x},310
+  SYMBOL SEQ_MC3 T "MC{n}" S 1.5 {x},285
+  SYMBOL SEQ_THR3 T "THR{n}" V "5～8A" S 1.5 {x},260
+  SYMBOL SEQ_M3 T "M{n}" V "1.5kW 2P" S 1.5 {x},225
+  FOR d,t IN -7.5,U 0,V 7.5,W: TEXT MC {x+d+2.7},{243} 2 0 "{t}{n}"
+  WIRE {x},219 {x},212
+  SYMBOL EL_GND R 90 {x},212
+  TEXT MC {x},200 3 0 "No.{n}揚水ポンプ（P-{n}）"
+END
+SYMBOL SEQ_MCCB2 T CP1 V 5A S 1.5 172.5,315
+WIRE 176.25,340 176.25,322.5
+WIRE 168.75,335 168.75,322.5
+WIRE 176.25,307.5 176.25,295
+WIRE 168.75,307.5 168.75,295
+TEXT MC 168.75,291 3 0 "S1"
+TEXT MC 176.25,291 3 0 "R1"
+
+LAYER S 文字
+TEXT 20,188.5 3.5 0 "器具表"
+TABLE H 6 W 34,46,70,16 20,186 "器具番号|名称|仕様|数量" "ELCB1|漏電遮断器|3P 30AF/30AT 感度電流30mA|1" "MCCB1、MCCB2|配線用遮断器|3P 30AF/30AT|2" "CP1|サーキットプロテクタ|2P 5A|1" "MC1、MC2|電磁接触器|AC200V 1.5kW用、補助接点2a|2" "THR1、THR2|サーマルリレー|5～8A 手動復帰形、1a1b|2" "LC1～LC5|フロートレススイッチ|AC200V|5" "X1～X6|補助リレー|AC200V 4c|6" "KR1|ラチェットリレー|AC200V 2c|1" "T1|限時リレー|AC200V 限時動作形、5秒設定|1" "SS1|切換スイッチ|2ノッチ（自動1回路・手動2回路）|1" "PB1、PB3|押しボタンスイッチ|始動用 1a|2" "PB2、PB4|押しボタンスイッチ|停止用 1b|2" "PB5|押しボタンスイッチ|ブザー停止用 1a|1" "WL1|表示灯|白（電源）|1" "RL1、RL2|表示灯|赤（運転）|2" "OL1～OL3|表示灯|橙（故障、水位異常）|3" "BZ1|ブザー|AC200V|1" _
+LAYER S 文字
+TEXT 20,66 3.5 0 "特記事項"
+n = 0
+FOR t IN "水槽及び電極は配管系統図（P-01）による。制御回路の電圧はAC200Vとする。" "電線の太さは、幹線を5.5sq以上、電動機回路を2sq以上、制御回路を1.25sq以上とする。" "サーマルリレーは手動復帰形とし、電動機の定格電流に整定する。" "制御盤及び電動機の金属製外箱には、D種接地工事を施す。" "LC1～LC5はフロートレススイッチとし、LC1及びLC4は2本の電極間で自己保持するものとする。" "KR1はラチェットリレーとし、コイルを励磁するごとに接点が切り換わる。切換えはポンプ停止時に行う。" "受水槽の減水時はX6を復帰させ、自動、手動とも揚水ポンプを停止する（空転防止）。" "ポンプの過負荷時及び水位異常時は警報ブザーを鳴動させ、PB5により停止する。":
+  n = n+1
+  TEXT 20,{66-n*6} 2.5 0 "{n}. {t}"
+END
+TEXT 218,64 3.5 0 "液面電極の接続"
+TABLE H 6 W 24,16,26,26,26,52 218,61.5 "器具番号|水槽|動作電極|復帰電極|共通電極|用途" "LC1|TK-2|E2|E3|E0|揚水ポンプの停止・始動" "LC2|TK-2|E4|E4|E0|減水警報" "LC3|TK-2|E1|E1|E0|満水警報" "LC4|TK-1|E2|E3|E0|空転防止、減水警報" "LC5|TK-1|E1|E1|E0|満水警報" _
+TEXT 218,20 2.5 0 "水位が動作電極に達すると動作し、復帰電極を下回ると復帰する。"
+FRAME "揚水ポンプ制御盤 展開接続図" "E-01" "Shaku"
+FIND "1:1" "NTS"

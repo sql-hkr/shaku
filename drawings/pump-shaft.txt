@@ -1,0 +1,103 @@
+; Shaft of the pumps P-1 and P-2 in pump-piping.txt, 1:1 on A3, third angle projection. To make it again:
+;   shaku --lang ja run drawings/pump-shaft.txt -o drawings/pump-shaft.shaku     (and .dxf, .jww)
+; From the left: thread for the nut, impeller, shaft seal, ball bearing 6205, shoulder, 6205, coupling. Both keys are 6 x 6.
+PAPER A3
+DIMSTYLE T 3
+DIMSTYLE A 2.5
+LAYER N 外形線 LW 0.5 外形線
+LAYER N 細線 LW 0.18 細線
+LAYER N 中心線 C 6 中心線 LT CENTER 中心線 LW 0.18 中心線
+LAYER N ハッチング C 8 ハッチング LW 0.13 ハッチング
+LAYER N 寸法 C 4 寸法 LW 0.18 寸法
+LAYER N 文字 LW 0.18 文字
+LTSCALE 0.5
+
+; Left end of the shaft, on its axis. Steps: where each begins, where it ends, its radius
+o = 75,212
+LAYER S 外形線
+FOR a,b,r IN 18,48,9 48,93,11 93,109,12.5 109,189,15 189,205,12.5: RECTANG {o.x+a},{o.y-r} {o.x+b},{o.y+r}
+; Thread M16 x 1.5 with its groove; chamfers of 1 at both ends
+PLINE {o.x+14},{o.y+8} {o.x+1},{o.y+8} {o.x},{o.y+7} {o.x},{o.y-7} {o.x+1},{o.y-8} {o.x+14},{o.y-8} C
+LINE {o.x+1},{o.y-8} {o.x+1},{o.y+8}
+PLINE {o.x+14},{o.y+6.85} {o.x+18},{o.y+6.85}
+PLINE {o.x+14},{o.y-6.85} {o.x+18},{o.y-6.85}
+PLINE {o.x+205},{o.y+11} {o.x+259},{o.y+11} {o.x+260},{o.y+10} {o.x+260},{o.y-10} {o.x+259},{o.y-11} {o.x+205},{o.y-11}
+LINE {o.x+259},{o.y-11} {o.x+259},{o.y+11}
+LAYER S 細線
+FOR s IN 1 -1: LINE {o.x+0.19},{o.y+s*7.19} {o.x+14},{o.y+s*7.19}
+; Keyways, 22 and 32 long
+LAYER S 外形線
+FOR a,b IN 22,44 224,256:
+  LINE {o.x+a+3},{o.y+3} {o.x+b-3},{o.y+3}
+  LINE {o.x+a+3},{o.y-3} {o.x+b-3},{o.y-3}
+  ARC {o.x+a+3},{o.y+3} {o.x+a},{o.y} {o.x+a+3},{o.y-3}
+  ARC {o.x+b-3},{o.y-3} {o.x+b},{o.y} {o.x+b-3},{o.y+3}
+END
+LAYER S 中心線
+; Broken where a diameter is written on it
+FOR a,b IN -6,71.5 76,97.5 102,145.5 150,193.5 198,266: LINE {o.x+a},{o.y} {o.x+b},{o.y}
+
+; Sections through the keyways, seen from the left: the keyway, towards us in the front view, is on the right
+FOR a,r,d,t IN 40,9,18,A 240,11,22,B:
+  x = o.x+a
+  y = 122
+  h = sqrt(r*r-9)
+  f = r-3.5
+  LAYER S 外形線
+  ARC {x+h},{y+3} {x-r},{y} {x+h},{y-3}
+  PLINE {x+h},{y+3} {x+f},{y+3} {x+f},{y-3} {x+h},{y-3}
+  LAYER S ハッチング
+  HATCH P ANSI31 1 0 {x-4},{y-3}
+  LAYER S 中心線
+  LINE {x-r-3},{y} {x+r+3},{y}
+  LINE {x},{y-r-3} {x},{y+r+3}
+  LAYER S 寸法
+  DIMLINEAR {x},{y-r} {x},{y+r} T "φ{d} h6" {x-r-8},{y}
+  DIMLINEAR {x-r},{y} {x+f},{y-3} {x},{y-r-10}
+  DIMLINEAR {x+h},{y-3} {x+h},{y+3} T "6N9" {x+r+10},{y}
+  LAYER S 文字
+  TEXT MC {x},{y+r+9} 4 0 "{t}-{t}"
+  FOR s IN 1 -1:
+    SYMBOL ME_CUT T "" R 270 {x},{o.y+s*(r+5)}
+    TEXT MC {x+2},{o.y+s*(r+8.5)} 3.5 0 "{t}"
+  END
+END
+
+; Lengths: the keyways, then the steps. The seal has what is left, so its length is in brackets
+LAYER S 寸法
+FOR a,b IN 22,44 44,48 224,256 256,260: DIMLINEAR {o.x+a},{o.y-16} {o.x+b},{o.y-16} {o.x+a},{o.y-28}
+FOR a,b,t IN 0,18,"<>" 18,48,"<>" 48,93,"(<>)" 93,109,"<>±0.1" 109,189,"<>±0.1" 189,205,"<>±0.1" 205,260,"<>": DIMLINEAR {o.x+a},{o.y-16} {o.x+b},{o.y-16} T "{t}" {o.x+a},{o.y-38}
+DIMLINEAR {o.x},{o.y-16} {o.x+260},{o.y-16} {o.x},{o.y-48}
+; Diameters
+DIMLINEAR {o.x},{o.y-8} {o.x},{o.y+8} T "M16×1.5" {o.x-12},{o.y}
+FOR a,r,t IN 75,11,"φ22 h6" 101,12.5,"φ25 k6" 149,15,"φ30" 197,12.5,"φ25 k6": DIMLINEAR {o.x+a},{o.y-r} {o.x+a},{o.y+r} T "{t}" V {o.x+a},{o.y}
+LEADER {o.x+16},{o.y+6.85} {o.x+8},{o.y+22} _ "φ13.7×4"
+LEADER {o.x+0.5},{o.y+7.5} {o.x-6},{o.y+14} _ "C1"
+LEADER {o.x+259.5},{o.y+10.5} {o.x+266},{o.y+17} _ "C1"
+
+; Datums C and D are the axes of the two bearing seats; the seats of impeller and coupling run true to both
+LAYER S 細線
+FOR a,t IN 101,C 197,D:
+  SYMBOL ME_DATUM T "" R 180 {o.x+a},{o.y-12.5}
+  TEXT MC {o.x+a},{o.y-20} 3 0 "{t}"
+END
+FOR a,r IN 37.5,9 229,11:
+  TOLERANCE RUN 0.02 C-D {o.x+a},{o.y+34}
+  LEADER {o.x+a},{o.y+r} {o.x+a},{o.y+31} _ ""
+END
+; Surface texture, and top right what holds everywhere else
+FOR x,y,t IN 95,221,1.6 131,223,0.4 170,224.5,0.8 266,224.5,0.8 282,223,1.6 300,262,6.3 328,262,1.6 348,262,0.8 368,262,0.4: SYMBOL ME_ROUGH T "" V "Ra {t}" {x},{y}
+LAYER S 文字
+TEXT MC 322,266 7 0 "("
+TEXT MC 388,266 7 0 ")"
+
+TABLE H 6 W 26,22,28 20,94 "寸法|公差クラス|寸法許容差" "M16×1.5|6g|JIS B 0209" "φ18|h6|0 / -0.011" "φ22|h6|0 / -0.013" "φ25|k6|+0.015 / +0.002" "キー溝幅 6|N9|0 / -0.030" "14.5、18.5|－|0 / -0.1" _
+TABLE H 6 W 14,24,28,14,22 290,60 "品番|品名|材料|個数|質量" "1|主軸|SUS304|2|0.95 kg" _
+TEXT 110,88 3.5 0 "特記事項"
+n = 0
+FOR t IN "指示なき寸法の普通公差は、JIS B 0405-m とする。" "指示なき角部はC0.3、隅部はR0.5以下とする。" "キー溝は平行キー6×6（JIS B 1301）用とし、2か所の位相を一致させる。" "両端面のセンタ穴（60°）は残してもよい。" "左側のφ22部は軸封装置、φ25部は深溝玉軸受6205の取付部とする。" "伝達トルクは4.9N・m（1.5kW、2,900rpm）とする。" "ばり及びかえりは除去する。":
+  n = n+1
+  TEXT 110,{88-n*6} 2.5 0 "{n}. {t}"
+END
+SYMBOL ME_PROJ3 T "" 268,22
+FRAME "揚水ポンプ 主軸" "M-01" "Shaku"

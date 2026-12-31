@@ -1,0 +1,172 @@
+; Room for the pumps and the receiving tank of pump-piping.txt, plan and section, 1:50 on A3. To make it again:
+;   shaku --lang ja run drawings/pump-room.txt -o drawings/pump-room.shaku     (and .dxf, .jww)
+; It follows the ministry's standard for building drawings (建築工事設計図書作成基準, 2020): reference lines from the lower
+; left, dots and thousands separators on dimensions, three lineweights, split circles for doors.
+DWGSCALE 50
+PAPER A3
+DIMSTYLE T 2.5
+DIMSTYLE A 2.5
+DIMSTYLE S D
+DIMSTYLE C Y
+LAYER N 基準線 C 6 基準線 LT CENTER 基準線 LW 0.13 基準線
+LAYER N 躯体 LW 0.5 躯体
+LAYER N ハッチング C 8 ハッチング LW 0.13 ハッチング
+LAYER N 建具 C 150 建具 LW 0.25 建具
+LAYER N 機器 LW 0.25 機器
+LAYER N 配管 C 150 配管 LW 0.35 配管
+LAYER N 床 LW 0.13 床
+LAYER N 寸法 C 4 寸法 LW 0.13 寸法
+LAYER N 文字 LW 0.25 文字
+
+; Plan. Its origin is the lower left corner of the reference lines; walls of 180 stand on them
+o = 3600,8000
+LAYER S 躯体
+PLINE {o.x-90},{o.y+500} {o.x-90},{o.y-90} {o.x+3700},{o.y-90} {o.x+3700},{o.y+90} {o.x+90},{o.y+90} {o.x+90},{o.y+500} C
+PLINE {o.x+5500},{o.y-90} {o.x+6090},{o.y-90} {o.x+6090},{o.y+4590} {o.x-90},{o.y+4590} {o.x-90},{o.y+1100} {o.x+90},{o.y+1100} {o.x+90},{o.y+4410} {o.x+5910},{o.y+4410} {o.x+5910},{o.y+90} {o.x+5500},{o.y+90} C
+LAYER S ハッチング
+HATCH P ANSI31 1 0 {o.x},{o.y+300}
+HATCH P ANSI31 1 0 {o.x},{o.y+1300}
+; Double door SD-1, louver AG-1, fan EF-1 high in the wall
+LAYER S 建具
+FOR s,x IN 1,3700 -1,5500:
+  RECTANG {o.x+x},{o.y-90} {o.x+x+s*40},{o.y-990}
+  ARC {o.x+x},{o.y-990} {o.x+x+s*900*sin(45)},{o.y-90-900*cos(45)} {o.x+4600},{o.y-90}
+END
+FOR x IN -90 -30 30 90: LINE {o.x+x},{o.y+500} {o.x+x},{o.y+1100}
+LINETYPE DASHED
+RECTANG {o.x+5880},{o.y+3650} {o.x+6150},{o.y+3950}
+LINETYPE BYLAYER
+
+; Ramp to the door, gutter with its pipe to the pit outside
+LAYER S 床
+RECTANG {o.x+3400},{o.y-90} {o.x+5800},{o.y-1590}
+SYMBOL AR_FALL V "1/10" R 90 {o.x+4600},{o.y-1020}
+RECTANG {o.x+300},{o.y+4110} {o.x+5700},{o.y+4260}
+FOR i IN 1..53: LINE {o.x+300+i*100},{o.y+4110} {o.x+300+i*100},{o.y+4260}
+
+; Tank TK-1 on three beams, with its manhole and ladder; pumps on their foundations; control panel
+LAYER S 機器
+RECTANG {o.x+790},{o.y+1250} {o.x+2790},{o.y+3250}
+CIRCLE {o.x+1200},{o.y+2850} 300
+RECTANG {o.x+1590},{o.y+1130} {o.x+1990},{o.y+1250}
+FOR i IN 1..3: LINE {o.x+1590+i*100},{o.y+1130} {o.x+1590+i*100},{o.y+1250}
+FOR t,c IN P-1,2800 P-2,1700:
+  y = o.y+c
+  RECTANG {o.x+3600},{y-225} {o.x+4600},{y+225}
+  RECTANG {o.x+3760},{y-150} {o.x+3900},{y+150}
+  RECTANG {o.x+3900},{y-40} {o.x+4080},{y+40}
+  RECTANG {o.x+4080},{y-110} {o.x+4480},{y+110}
+  CIRCLE {o.x+3830},{y} 45
+END
+RECTANG {o.x+5660},{o.y+2700} {o.x+5910},{o.y+3300}
+LINETYPE DASHED
+FOR x IN 840 1640 2440: RECTANG {o.x+x},{o.y+1300} {o.x+x+300},{o.y+3200}
+LINETYPE BYLAYER
+
+; Pipes: city water, suction, delivery through the wall, overflow and drain to the gutter
+LAYER S 配管
+LINE {o.x-500},{o.y+2900} {o.x+790},{o.y+2900}
+LINE {o.x+2790},{o.y+1700} {o.x+3760},{o.y+1700}
+PLINE {o.x+3250},{o.y+1700} {o.x+3250},{o.y+2800} {o.x+3760},{o.y+2800}
+LINE {o.x+3830},{o.y+1700} {o.x+3830},{o.y+5000}
+FOR x IN 1700 2300: LINE {o.x+x},{o.y+3250} {o.x+x},{o.y+4110}
+LINETYPE DASHED
+LINE {o.x+5700},{o.y+4185} {o.x+6800},{o.y+4185}
+LINETYPE BYLAYER
+LAYER S 文字
+SYMBOL PI_ARROW R 0 {o.x-300},{o.y+2900}
+SYMBOL PI_ARROW R 90 {o.x+3830},{o.y+4850}
+
+; Section A-A, seen to the north. Its origin is the floor on reference line 1
+s = 12600,9000
+LAYER S 躯体
+PLINE {s.x-390},{s.y+3800} {s.x-90},{s.y+3800} {s.x-90},{s.y-200} {s.x-150},{s.y-200} {s.x-150},{s.y-800} {s.x+150},{s.y-800} {s.x+150},{s.y-200} {s.x+5850},{s.y-200} {s.x+5850},{s.y-800} {s.x+6150},{s.y-800} {s.x+6150},{s.y-200} {s.x+6090},{s.y-200} {s.x+6090},{s.y+3800} {s.x+6390},{s.y+3800} {s.x+6390},{s.y+3980} {s.x-390},{s.y+3980} C
+RECTANG {s.x+90},{s.y} {s.x+5910},{s.y+3800}
+FOR x IN 840 1640 2440: RECTANG {s.x+x},{s.y} {s.x+x+300},{s.y+600}
+LINE {s.x-1000},{s.y-150} {s.x-90},{s.y-150}
+LINE {s.x+6090},{s.y-150} {s.x+7300},{s.y-150}
+LAYER S ハッチング
+HATCH P ANSI31 1 0 {s.x},{s.y+2000}
+FOR x IN 840 1640 2440: HATCH P ANSI31 1 0 {s.x+x+150},{s.y+300}
+LAYER S 機器
+RECTANG {s.x+790},{s.y+600} {s.x+2790},{s.y+700}
+RECTANG {s.x+790},{s.y+700} {s.x+2790},{s.y+2700}
+LINE {s.x+1790},{s.y+700} {s.x+1790},{s.y+2700}
+LINE {s.x+790},{s.y+1700} {s.x+2790},{s.y+1700}
+RECTANG {s.x+900},{s.y+2700} {s.x+1500},{s.y+2800}
+RECTANG {s.x+3600},{s.y} {s.x+4600},{s.y+200}
+RECTANG {s.x+3650},{s.y+200} {s.x+4550},{s.y+300}
+RECTANG {s.x+3760},{s.y+300} {s.x+3900},{s.y+620}
+RECTANG {s.x+3900},{s.y+420} {s.x+4080},{s.y+500}
+RECTANG {s.x+4080},{s.y+300} {s.x+4480},{s.y+580}
+RECTANG {s.x+5660},{s.y+900} {s.x+5910},{s.y+1800}
+LAYER S 配管
+LINE {s.x-500},{s.y+2530} {s.x+790},{s.y+2530}
+LINE {s.x+3295},{s.y+460} {s.x+3760},{s.y+460}
+CIRCLE {s.x+3250},{s.y+460} 45
+LINE {s.x+3830},{s.y+620} {s.x+3830},{s.y+2255}
+CIRCLE {s.x+3830},{s.y+2300} 45
+
+; Reference lines with their names, on the plan and under the section
+FOR x,t IN 0,1 6000,2:
+  LAYER S 基準線
+  LINE {o.x+x},{o.y-3000} {o.x+x},{o.y+4800}
+  LINE {s.x+x},{s.y-1500} {s.x+x},{s.y+4200}
+  LAYER S 文字
+  FOR a,b IN {o.x+x},{o.y-3200} {s.x+x},{s.y-1700}:
+    CIRCLE {a},{b} 200
+    TEXT MC {a},{b} 150 0 "{t}"
+  END
+END
+FOR y,t IN 0,A 4500,B:
+  LAYER S 基準線
+  LINE {o.x-2100},{o.y+y} {o.x+6400},{o.y+y}
+  LAYER S 文字
+  CIRCLE {o.x-2300},{o.y+y} 200
+  TEXT MC {o.x-2300},{o.y+y} 150 0 "{t}"
+END
+
+LAYER S 寸法
+; Plan: openings and the whole, below and left; tank and pumps, above, left and right
+FOR a,b IN 0,3700 3700,5500 5500,6000: DIMLINEAR {o.x+a},{o.y-1750} {o.x+b},{o.y-1750} {o.x+a},{o.y-2150}
+DIMLINEAR {o.x},{o.y-2250} {o.x+6000},{o.y-2250} {o.x},{o.y-2650}
+FOR a,b IN 0,790 790,2790 2790,3600 3600,4600 4600,6000: DIMLINEAR {o.x+a},{o.y+5150} {o.x+b},{o.y+5150} {o.x+a},{o.y+5550}
+FOR a,b IN 0,1250 1250,3250 3250,4500: DIMLINEAR {o.x-650},{o.y+a} {o.x-650},{o.y+b} {o.x-1050},{o.y+a}
+FOR a,b IN 0,500 500,1100: DIMLINEAR {o.x+150},{o.y+a} {o.x+150},{o.y+b} {o.x+450},{o.y+a}
+DIMLINEAR {o.x-1150},{o.y} {o.x-1150},{o.y+4500} {o.x-1550},{o.y}
+FOR a,b IN 0,1700 1700,2800 2800,4500: DIMLINEAR {o.x+6900},{o.y+a} {o.x+6900},{o.y+b} {o.x+7250},{o.y+a}
+; Section: space under and above the tank, heights, width
+FOR a,b IN 0,600 600,2700 2700,3800: DIMLINEAR {s.x+700},{s.y+a} {s.x+700},{s.y+b} {s.x+400},{s.y+a}
+DIMLINEAR {s.x+6500},{s.y} {s.x+6500},{s.y+3800} {s.x+6850},{s.y}
+DIMLINEAR {s.x+6950},{s.y-150} {s.x+6950},{s.y+3980} {s.x+7300},{s.y}
+DIMLINEAR {s.x},{s.y-900} {s.x+6000},{s.y-900} {s.x},{s.y-1250}
+
+LAYER S 文字
+TEXT MC {o.x+4600},{o.y-1490} 110 0 "UP"
+FOR x,y,t IN -420,2250,A 6330,2250,A: SYMBOL ME_CUT T {t} {o.x+x},{o.y+y}
+FOR x,y,h,t IN 1390,2300,150,TK-1 1390,2090,110,受水槽 4880,2800,150,P-1 4880,1700,150,P-2 4900,3950,110,"排水溝 W=150" 5300,3000,110,制御盤 4900,650,150,ポンプ室 4900,450,110,1FL±0 1790,1010,110,点検用梯子 3000,-3200,175,"平面図 S=1:50": TEXT MC {o.x+x},{o.y+y} {h} 0 "{t}"
+FOR x,y,t IN -930,3060,市水引込管 -930,2770,25A 3930,4850,"揚水管 40A（高置水槽へ）" 6200,4290,"排水管 75A" 6200,3750,"EF-1": TEXT ML {o.x+x},{o.y+y} 110 0 "{t}"
+FOR x,y,h,t IN 2290,2300,150,TK-1 2290,2090,110,受水槽 4830,800,150,P-1 5300,1350,110,制御盤 3000,-1700,175,"A-A 断面図 S=1:50": TEXT MC {s.x+x},{s.y+y} {h} 0 "{t}"
+FOR y,t IN 2690,"市水引込管 25A" -60,"▽GL": TEXT MR {s.x-190},{s.y+y} 110 0 "{t}"
+TEXT ML {s.x+3930},{s.y+2300} 110 0 "揚水管 40A"
+TEXT ML {s.x+4700},{s.y+90} 110 0 "▽1FL=GL+150"
+; Marks of openings: the number above, the kind below
+FOR x,y,n,k IN 3120,-380,1,SD -350,800,1,AG:
+  CIRCLE {o.x+x},{o.y+y} 200
+  LINE {o.x+x-200},{o.y+y} {o.x+x+200},{o.y+y}
+  TEXT MC {o.x+x},{o.y+y+90} 110 0 "{n}"
+  TEXT MC {o.x+x},{o.y+y-90} 110 0 "{k}"
+END
+SYMBOL AR_NORTH 19900,13700
+
+TEXT 11600,6500 175 0 "仕上表"
+TABLE H 300 W 1100,3150,2150,1500,800 11600,6350 "室名|床|壁|天井|天井高" "ポンプ室|コンクリート金ごて仕上げの上、防塵塗装|コンクリート打放し仕上げ|同左|3,800" _
+TEXT 11600,5350 175 0 "建具・換気機器表"
+TABLE H 300 W 1100,1900,800,800,4100 11600,5200 "符号|名称|幅|高さ|備考" "SD-1|鋼製両開き扉|1,800|2,100|外開き、施錠付、錆止め塗装の上SOP塗装" "AG-1|アルミ製ガラリ|600|400|給気用、下端 1FL+300、防虫網付" "EF-1|換気扇（羽根径250）|300|300|排気用、芯は1FL+3,200・B通りから700、防鳥網付" _
+TEXT 900,4000 175 0 "特記事項"
+n = 0
+FOR t IN "寸法は、特記なき限り壁心を基準とし、単位はmmとする。" "構造は壁式鉄筋コンクリート造平屋建とし、壁厚及び屋根スラブ厚は180、床スラブ厚は200とする。基礎及び配筋は構造図による。" "床面積は{6*4.5:.2}㎡とする。床は排水溝（グレーチング蓋付）に向けて1/100の水勾配を設ける。" "受水槽の周囲及び下部に600以上、上部に1,000以上の保守点検スペースを確保する。" "受水槽は現場組立とし、架台は基礎にアンカーボルトで固定する。" "ポンプ基礎は高さ200とし、ポンプは防振架台を介して据え付ける。" "機器及び配管は配管系統図（P-01）、制御盤は展開接続図（E-01）による。" "屋根はウレタン塗膜防水とし、水勾配は1/50とする。":
+  n = n+1
+  TEXT 900,{3850-n*300} 125 0 "{n}. {t}"
+END
+FRAME "ポンプ室 平面詳細図・断面図" "A-01" "Shaku"

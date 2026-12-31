@@ -1,0 +1,12 @@
+[package]
+name = "shaku-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Command engine and localisation for Shaku CAD"
+
+[dependencies]
+serde.workspace = true
+shaku-core.workspace = true
+shaku-symbols.workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "shaku-io"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "DXF, JWW and native file formats for Shaku CAD"
+
+[dependencies]
+shaku-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+encoding_rs.workspace = true

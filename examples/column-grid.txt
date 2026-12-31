@@ -1,0 +1,43 @@
+; Column grid, 1:100: values and loops.
+DWGSCALE 100
+PAPER A2
+DIMSTYLE S D
+DIMSTYLE C Y
+x0 = 8000
+y0 = 14000
+xs = "0 6000 12000 19200 26400 33600"
+ys = "0 7200 12600"
+LAYER M NAME
+LAYER M GRID C 1 GRID LT CENTER GRID
+n = 0
+FOR x IN {xs}:
+  n = n+1
+  LAYER S GRID
+  LINE {x0+x},{y0-2900} {x0+x},{y0+14100}
+  LAYER S NAME
+  CIRCLE {x0+x},{y0-3300} 400
+  TEXT MC {x0+x},{y0-3300} 300 0 "X{n}"
+END
+n = 0
+FOR y IN {ys}:
+  n = n+1
+  LAYER S GRID
+  LINE {x0-2900},{y0+y} {x0+35100},{y0+y}
+  LAYER S NAME
+  CIRCLE {x0-3300},{y0+y} 400
+  TEXT MC {x0-3300},{y0+y} 300 0 "Y{n}"
+END
+LAYER M COLUMN
+n = 0
+FOR y IN {ys}: FOR x IN {xs}: RECTANG {x0+x-300},{y0+y-300} {x0+x+300},{y0+y+300}
+FOR y IN {ys}:
+  FOR x IN {xs}:
+    n = n+1
+    TEXT TL {x0+x+400},{y0+y-400} 250 0 "C{n:02}"
+  END
+END
+LAYER M DIM C 30 DIM
+FOR a,b IN 0,6000 6000,12000 12000,19200 19200,26400 26400,33600: DIMLINEAR {x0+a},{y0-500} {x0+b},{y0-500} {x0+a},{y0-1400}
+FOR a,b IN 0,7200 7200,12600: DIMLINEAR {x0-500},{y0+a} {x0-500},{y0+b} {x0-1400},{y0+a}
+DIMLINEAR {x0},{y0-1500} {x0+33600},{y0-1500} {x0},{y0-2200}
+DIMLINEAR {x0-1500},{y0} {x0-1500},{y0+12600} {x0-2200},{y0}
