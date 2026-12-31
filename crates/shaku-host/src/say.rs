@@ -1,5 +1,6 @@
 //! Drawings in few words, for programs that read them. Objects look much like the commands
 //! that draw them: `#4 line 0,0 100,0`.
+use shaku_core::compare::{self, What};
 use shaku_core::*;
 pub use shaku_engine::check::{area, at, ids, num, quoted};
 use shaku_engine::input;
@@ -88,15 +89,14 @@ pub fn objects<'a>(doc: &Document, v: impl Iterator<Item = (Id, &'a Entity)>, al
 
 /// Which objects differ between two states, in the model and on all layouts: new, changed, gone.
 pub fn difference(old: &Document, new: &Document) -> (Vec<Id>, Vec<Id>, Vec<Id>) {
-    let (mut fresh, mut changed) = (vec![], vec![]);
-    for (_, i, e) in new.everywhere() {
-        match old.lookup(i).map(|x| x.1) {
-            None => fresh.push(i),
-            Some(o) if !std::sync::Arc::ptr_eq(o, e) && o != e => changed.push(i),
-            _ => {}
+    let (mut fresh, mut changed, mut gone) = (vec![], vec![], vec![]);
+    for c in compare::by_number(old, new) {
+        match c.what {
+            What::Added => fresh.extend(c.new),
+            What::Removed => gone.extend(c.old),
+            What::Moved | What::Changed => changed.extend(c.new),
         }
     }
-    let gone = old.everywhere().map(|x| x.1).filter(|i| new.lookup(*i).is_none()).collect();
     (fresh, changed, gone)
 }
 

@@ -346,6 +346,7 @@ pub static COMMANDS: &[Command] = &[
     c("MASSPROP", &["マスプロパティ"], Inquiry, "Mass properties", "select _", organize::mass),
     c("COUNT", &["個数", "ブロック数"], Inquiry, "Count blocks", "_ | select _", organize::count),
     c("CHECK", &["検査", "図面検査"], Inquiry, "Check the drawing", "", manage::check),
+    c("COMPARE", &["図面比較"], Inquiry, "Compare drawings…", "\"older file\"", organize::compare),
     c("ID", &["座標", "位置表示"], Inquiry, "ID point", "point", manage::id),
     c("CURSOR", &["カーソル"], Inquiry, "Cursor for AI", "point | H heading | T turn | OFF …; then ^ahead,left ^100 ^F ^L ^B ^R are points, ^ as an angle its heading", manage::cursor),
     c("LIST", &["LI", "LS", "情報", "オブジェクト情報"], Inquiry, "List", "select _", manage::list),

@@ -5,7 +5,7 @@
 //! One drawing is open at a time. Files are only touched inside the root directory.
 use crate::live::{Feed, News};
 use crate::versions::Versions;
-use crate::{files, say};
+use crate::{compare, files, say};
 use serde_json::{Value, json};
 use shaku_core::*;
 use shaku_engine::{COMMANDS, Command, Cursor, Failed, Ran, Request, Session, check, cmd, i18n, refs};
@@ -236,6 +236,7 @@ impl Server {
         let ran = self.session.script_kept("MCP", &script);
         let (root, step) = (self.root.clone(), self.session.doc.revision());
         let filed = files::fulfil(&mut self.session, None, None, |p| inside(&root, p));
+        let compared = compare::asked(&mut self.session, self.path.as_deref(), |p| inside(&root, p));
         // All that one call did is undone at once.
         if step != before.revision() && self.session.doc.revision() != step {
             (0..filed.iter().filter(|r| r.is_ok()).count()).for_each(|_| self.session.doc.join());
@@ -245,6 +246,7 @@ impl Server {
         let mut out = vec![say::changes(&before, &self.session.doc)];
         out.extend(messages(&ran));
         out.extend(filed.into_iter().map(|r| r.map_or_else(|e| e, |m| m.to_string())));
+        out.extend(compared.into_iter().map(|r| r.unwrap_or_else(|e| e)));
         let moved = self.session.doc.space() != before.space();
         if moved {
             out.push(say::place(&self.session.doc));
@@ -688,7 +690,7 @@ const RARE: &[&str] = &[
     "SCALETEXT", "JUSTIFYTEXT", "TXT2MTXT", "TCASE", "TCOUNT", "TORIENT", "TEXTFIT",
     "DIMORDINATE", "DIMARC", "DIMSPACE", "DIMEDIT", "DIMTEDIT", "CENTERLINE", "TOLERANCE",
     "LAYON", "LAYMCH", "LAYCUR", "COPYTOLAYER", "LAYMRG", "LAYDEL", "LAYERP", "LAYERSTATE", "GROUP", "UNGROUP",
-    "ATTDEF", "BLOCKREPLACE", "RENAME", "WBLOCK", "XATTACH", "IMAGEATTACH", "VPLAYER", "MEASUREGEOM", "MASSPROP", "COUNT",
+    "ATTDEF", "BLOCKREPLACE", "RENAME", "WBLOCK", "XATTACH", "IMAGEATTACH", "VPLAYER", "MEASUREGEOM", "MASSPROP", "COUNT", "COMPARE",
     "DIMSTYLE", "QDIM", "DIMBASELINE", "DRAWORDER", "OVERKILL", "QSELECT", "MEASURE", "DIVIDE", "BREAK", "MATCHPROP", "PENWIDTH", "LTSCALE", "PURGE", "ALIGN", "ARRANGE", "DISTRIBUTE", "CURSOR",
 ];
 

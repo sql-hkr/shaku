@@ -4,6 +4,7 @@ use crate::gpu::Gpu;
 use crate::live::{Follow, Live};
 use crate::menu;
 use crate::panels::Finder;
+use crate::compare::Against;
 use crate::places::{Checker, Places, Source};
 use crate::theme::{Choice, Theme};
 use crate::ui::{self, Dialog, Panels};
@@ -110,12 +111,14 @@ pub struct Tab {
     /// An AI is drawing it.
     pub live: Option<Follow>,
     pub places: Places,
+    /// Another file it is compared with.
+    pub against: Option<Against>,
 }
 
 impl Tab {
     pub fn new(doc: Document, number: usize) -> Tab {
         let s = Session::new(doc);
-        Tab { saved: s.doc.revision(), s, canvas: Canvas::default(), path: None, r12: false, stamp: None, number, lossy: String::new(), agreed: None, key: 0, copied: None, live: None, places: Places::default() }
+        Tab { saved: s.doc.revision(), s, canvas: Canvas::default(), path: None, r12: false, stamp: None, number, lossy: String::new(), agreed: None, key: 0, copied: None, live: None, places: Places::default(), against: None }
     }
     pub fn dirty(&self) -> bool {
         self.s.doc.revision() != self.saved
@@ -505,7 +508,7 @@ impl App {
         }
     }
 
-    fn fail(&mut self, s: String) {
+    pub fn fail(&mut self, s: String) {
         self.tab().s.log.push(Line::Error(s.clone()));
         self.dialog = Some(Dialog::Message(s));
     }
@@ -712,6 +715,7 @@ impl App {
                 (t.canvas.view, t.canvas.fit) = (view, false);
                 t.saved = t.s.doc.revision();
                 t.places.reset();
+                t.against.iter_mut().for_each(Against::stale);
                 t.s.info(m!("Reloaded {}", p.display()));
                 t.stamp = now;
             }
@@ -739,7 +743,7 @@ impl App {
         // The command asks for the name of a file, for scripts. Here people choose it.
         let file = match name {
             "WBLOCK" => Some(self.ask_path("shaku", "Shaku")),
-            "XATTACH" => Some(self.choose(&readable(), m!("Drawings").to_string())),
+            "XATTACH" | "COMPARE" => Some(self.choose(&readable(), m!("Drawings").to_string())),
             "IMAGEATTACH" => Some(self.choose(&["png", "jpg", "jpeg", "bmp", "PNG", "JPG", "JPEG", "BMP"], m!("Images").to_string())),
             _ => None,
         };
@@ -823,6 +827,7 @@ impl App {
                     self.language();
                 }
                 Request::History => self.show_versions(),
+                Request::Compare(p) => self.compare(&dir.join(p)),
                 Request::Profile => self.toggle_profiler(),
                 Request::Clean(on) => self.config.panels.clean(on),
                 Request::Properties => self.config.panels.side ^= true,
@@ -1075,6 +1080,7 @@ impl eframe::App for App {
         self.keys(&ctx);
         self.print_results(&ctx);
         self.look_for_problems(&ctx);
+        self.compare_again();
         ui::show(self, ui);
         if !self.tabs[self.now].s.requests.is_empty() {
             self.requests(&ctx);
@@ -1117,7 +1123,9 @@ impl eframe::App for App {
 
 impl App {
     pub fn canvas(&mut self, ui: &mut egui::Ui) {
-        let t = &self.tabs[self.now];
+        let t = &mut self.tabs[self.now];
+        // Put back below, as the drawing changes while this is only read.
+        let against = t.against.take();
         let mark = t.places.mark().cloned();
         let color = if t.places.of == Source::Problems { self.theme.error.0 } else { self.theme.accent.0 };
         let set = Setup {
@@ -1127,10 +1135,12 @@ impl App {
             wheel_pans: self.config.wheel_pans,
             gpu: self.gpu,
             mark: mark.as_ref().map(|m| (m, color)),
+            against: against.as_ref().filter(|_| self.ui.places && t.places.of == Source::Differences),
         };
         let t = &mut self.tabs[self.now];
         let idle = t.s.command().is_none();
         let resp = t.canvas.show(ui, &mut t.s, &set);
+        t.against = against;
         // The menu is about what lies there, if nothing else is selected.
         if idle && resp.secondary_clicked() && t.s.selection.is_empty()
             && let Some(id) = t.canvas.cursor.and_then(|w| t.s.under(w))

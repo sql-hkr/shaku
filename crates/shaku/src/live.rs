@@ -163,6 +163,7 @@ impl Tab {
         let ids: BTreeMap<Id, Id> = d.all_ids().into_iter().zip(news.ids).collect();
         let new: BTreeMap<Id, Id> = ids.iter().map(|(here, there)| (*there, *here)).collect();
         self.places.renamed(&before.iter().filter_map(|(old, there)| Some((*old, *new.get(there)?))).collect());
+        self.against.iter_mut().for_each(crate::compare::Against::stale);
         // Saving and looking tell of the same changes again.
         if !news.said.is_empty() {
             self.places.changed(d, &glow.iter().copied().collect::<Vec<_>>(), left);

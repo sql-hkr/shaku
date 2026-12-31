@@ -247,14 +247,17 @@ pub fn changes(doc: &Document, path: &Path, r12: bool) -> Vec<(bool, Msg)> {
     out
 }
 
-/// Parts list for a spreadsheet: UTF-8 with a mark, so that Excel reads Japanese.
 pub fn parts_csv(doc: &Document) -> String {
+    csv(&shaku_engine::cmd::part_rows(doc))
+}
+
+/// A table for a spreadsheet: UTF-8 with a mark, so that Excel reads Japanese.
+pub fn csv(rows: &[Vec<String>]) -> String {
     let cell = |s: &String| {
-        // A leading = + - @ would be run as a formula.
-        let s = if s.starts_with(['=', '+', '-', '@']) { format!("'{s}") } else { s.clone() };
+        // A leading = + - @ would be run as a formula, unless it is just a number.
+        let s = if s.starts_with(['=', '+', '-', '@']) && s.parse::<f64>().is_err() { format!("'{s}") } else { s.clone() };
         if s.contains([',', '"', '\n']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
     };
-    let rows = shaku_engine::cmd::part_rows(doc);
     let lines: Vec<String> = rows.iter().map(|r| r.iter().map(cell).collect::<Vec<_>>().join(",")).collect();
     format!("\u{feff}{}\r\n", lines.join("\r\n"))
 }

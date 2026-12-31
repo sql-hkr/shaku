@@ -108,6 +108,20 @@ fn saving_again_keeps_the_version_before() {
 }
 
 #[test]
+fn what_differs_from_a_file() {
+    let mut t = T::new("compare");
+    t.ok("draw", json!({"commands": "LINE 0,0 50,0\nTEXT 20,20 3 0 50A"}));
+    t.ok("save", json!({"path": "a.jww"}));
+    let s = t.ok("draw", json!({"commands": "COMPARE a.jww"}));
+    assert!(s.contains("The drawing is the same as a.jww"), "{s}");
+    let s = t.ok("draw", json!({"commands": "ERASE #1\nCIRCLE 80,80 5\nCOMPARE a.jww"}));
+    assert!(s.contains("Compared with a.jww as the older one: 1 added, 1 removed, 0 moved, 0 changed\n- 80,80 Added: Circle\n- 25,0 Removed: Line"), "{s}");
+    // Only within its folder, and nothing that is not there.
+    assert!(t.ok("draw", json!({"commands": "COMPARE ../../a.jww"})).contains("outside"));
+    assert!(t.ok("draw", json!({"commands": "COMPARE b.jww"})).contains("Cannot open"));
+}
+
+#[test]
 fn mistakes_keep_what_was_right() {
     let mut t = T::new("mistakes");
     let e = t.err("draw", json!({"commands": "LINE 20,20 50,20\n\nCIRCEL 5,5 3\nLINE 0,0 1,1"}));

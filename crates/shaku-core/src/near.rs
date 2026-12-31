@@ -44,6 +44,27 @@ impl<T> Near<T> {
     }
 }
 
+/// Groups of boxes with gaps of less than `reach` between them.
+pub fn together<T: Copy + Ord>(v: &[(BBox, T)], reach: f64) -> Vec<(BBox, Vec<T>)> {
+    let near = Near::new(v.iter().enumerate().map(|(n, (b, _))| (b.grow(reach / 2.0), n)).collect());
+    let mut free = vec![true; v.len()];
+    let mut out = vec![];
+    for first in 0..v.len() {
+        if !std::mem::take(&mut free[first]) {
+            continue;
+        }
+        let (mut all, mut next) = ((BBox::EMPTY, vec![]), vec![first]);
+        while let Some(n) = next.pop() {
+            all.0 = all.0.union(&v[n].0);
+            all.1.push(v[n].1);
+            next.extend(near.at(&v[n].0.grow(reach / 2.0)).copied().filter(|m| std::mem::take(&mut free[*m])));
+        }
+        all.1.sort_unstable();
+        out.push(all);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,5 +92,14 @@ mod tests {
             assert_eq!(near.at(&q).copied().collect::<Vec<_>>(), slow);
         }
         assert_eq!(Near::<u8>::new(vec![]).at(&boxes[0]).count(), 0);
+    }
+
+    #[test]
+    fn neighbours_are_one_place() {
+        let b = |x: f64| BBox::new(vec2(x, 0.0), vec2(x + 10.0, 10.0));
+        // Gaps of 4, 30 and 4.
+        let v = together(&[(b(0.0), 1), (b(68.0), 4), (b(14.0), 2), (b(54.0), 3)], 5.0);
+        assert_eq!(v.iter().map(|x| x.1.clone()).collect::<Vec<_>>(), [vec![1, 2], vec![3, 4]]);
+        assert_eq!((v[0].0.max.x, v[1].0.min.x), (24.0, 54.0));
     }
 }
