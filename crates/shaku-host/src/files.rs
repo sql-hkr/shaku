@@ -1,4 +1,5 @@
 //! Drawings and exports by file name.
+use crate::versions::Versions;
 use shaku_core::picture::base_name;
 use shaku_core::*;
 use shaku_engine::cmd::{Clip, attach_block, drawing};
@@ -18,10 +19,15 @@ pub const EXPORTS: [&str; 3] = ["pdf", "svg", "png"];
 pub const PNG_SIZE: u32 = 3200;
 
 pub fn open(path: &Path) -> Result<(Document, Report), Error> {
+    open_of(path, path)
+}
+
+/// A copy of `of`, which has what belongs to it beside it.
+pub fn open_of(path: &Path, of: &Path) -> Result<(Document, Report), Error> {
     let _p = prof::span("open");
     let (mut doc, report) = shaku_io::load(path)?;
     shaku_symbols::restore(&mut doc);
-    let dir = path.parent().unwrap_or(Path::new("."));
+    let dir = of.parent().unwrap_or(Path::new("."));
     // Formats that only name their pictures have them in the same folder.
     let missing: Vec<String> = doc.images().filter(|i| doc.tables().pictures.get(&i.file).is_none()).map(|i| base_name(&i.file).to_string()).collect();
     for n in missing {
@@ -32,6 +38,13 @@ pub fn open(path: &Path) -> Result<(Document, Report), Error> {
         }
     }
     Ok((doc, report))
+}
+
+/// Write a file. What was in a drawing before is kept; if that fails, the message says so.
+pub fn write(path: &Path, data: &[u8], versions: Option<&Versions>) -> Result<Option<Msg>, Error> {
+    let kept = versions.map_or(Ok(()), |v| v.keep(path, data));
+    shaku_io::write_file(path, data)?;
+    Ok(kept.err().map(|e| m!("The previous version of {} could not be kept: {}", path.display(), e)))
 }
 
 /// Blocks that follow another drawing get what is in it now. Names those that were not found;
@@ -61,24 +74,26 @@ pub fn source(path: &str, drawing: Option<&Path>) -> Option<PathBuf> {
 
 /// Do what commands have asked for that takes a file, each as a step of its own. `find` turns
 /// what was typed into a path; only `agreed` is written over. Other requests are left.
-pub fn fulfil(s: &mut Session, agreed: Option<&Path>, find: impl Fn(&str) -> Result<PathBuf, String>) -> Vec<Result<Msg, String>> {
+pub fn fulfil(s: &mut Session, agreed: Option<&Path>, versions: Option<&Versions>, find: impl Fn(&str) -> Result<PathBuf, String>) -> Vec<Result<Msg, String>> {
     let (mine, rest) = std::mem::take(&mut s.requests).into_iter().partition(|r| matches!(r, Request::Write(..) | Request::Attach(..) | Request::Image(..)));
     s.requests = rest;
     let mine: Vec<Request> = mine;
     mine.into_iter().map(|r| match r {
-        Request::Write(p, c) => write_part(s, &find(&p)?, &c, agreed),
+        Request::Write(p, c) => write_part(s, &find(&p)?, &c, agreed, versions),
         Request::Attach(p, at, k) => attach(s, &find(&p)?, at, k),
         Request::Image(p, at, w) => place_picture(s, &find(&p)?, at, w),
         _ => Err(String::new()),
     }).collect()
 }
 
-fn write_part(s: &Session, p: &Path, c: &Clip, agreed: Option<&Path>) -> Result<Msg, String> {
+fn write_part(s: &mut Session, p: &Path, c: &Clip, agreed: Option<&Path>, versions: Option<&Versions>) -> Result<Msg, String> {
     if p.exists() && agreed != Some(p) {
         return Err(m!("{} exists already", p.display()).to_string());
     }
     let bytes = encode(&drawing(c, s.doc.tables().settings.clone()), p, false, Look::PAPER).map_err(|e| e.to_string())?;
-    shaku_io::write_file(p, &bytes).map_err(|e| m!("Cannot save {}: {}", p.display(), e).to_string())?;
+    if let Some(m) = write(p, &bytes, versions).map_err(|e| m!("Cannot save {}: {}", p.display(), e).to_string())? {
+        s.error(m);
+    }
     Ok(m!("Wrote {}", p.display()))
 }
 

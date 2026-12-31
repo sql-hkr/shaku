@@ -146,6 +146,8 @@ pub enum Request {
     Lang(String),
     Theme { dark: bool },
     Settings,
+    /// Show what was in the file before it was saved over.
+    History,
     /// Show or hide the profiler.
     Profile,
     /// Nothing but the drawing, or everything around it.

@@ -306,6 +306,7 @@ pub static COMMANDS: &[Command] = &[
     c("OPEN", &["開く"], File, "Open…", "\"path\"", manage::open),
     c("SAVE", &["QSAVE", "保存", "上書き保存"], File, "Save", "", manage::save),
     c("SAVEAS", &["名前を付けて保存"], File, "Save as…", "", manage::save_as),
+    c("DWGHISTORY", &["図面履歴"], File, "Drawing history…", "", manage::history),
     c("PLOT", &["印刷", "PRINT"], File, "Plot…", "", manage::print),
     c("PLOTWINDOW", &["印刷範囲", "PRINTWINDOW"], File, "Plot a window…", "corner corner", manage::print_window),
     c("EXPORT", &["EXP", "書き出し"], File, "Export (PDF, SVG, PNG)…", "\"path\"", manage::export),

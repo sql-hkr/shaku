@@ -4,6 +4,7 @@
 //! short answers that are true, and one call that draws, checks and shows the result.
 //! One drawing is open at a time. Files are only touched inside the root directory.
 use crate::live::{Feed, News};
+use crate::versions::Versions;
 use crate::{files, say};
 use serde_json::{Value, json};
 use shaku_core::*;
@@ -61,6 +62,8 @@ pub struct Server {
     pointed: Vec<Id>,
     /// The program at the other end, as people call it.
     who: String,
+    /// Keeps what a file held before it is saved over.
+    pub versions: Option<Versions>,
 }
 
 /// Answer of a tool: content blocks, or a message for the model.
@@ -84,7 +87,7 @@ impl Server {
     pub fn new(root: &Path) -> std::io::Result<Server> {
         let session = Session::new(Document::new());
         let saved = session.doc.revision();
-        Ok(Server { session, path: None, ours: false, root: root.canonicalize()?, saved, changed: vec![], known: vec![], feed: None, opener: None, pointed: vec![], who: String::new() })
+        Ok(Server { session, path: None, ours: false, root: root.canonicalize()?, saved, changed: vec![], known: vec![], feed: None, opener: None, pointed: vec![], who: String::new(), versions: None })
     }
 
     /// Let windows show what is drawn.
@@ -232,7 +235,7 @@ impl Server {
         let (before, cursor) = (self.session.doc.snapshot(), self.session.env.cursor);
         let ran = self.session.script_kept("MCP", &script);
         let (root, step) = (self.root.clone(), self.session.doc.revision());
-        let filed = files::fulfil(&mut self.session, None, |p| inside(&root, p));
+        let filed = files::fulfil(&mut self.session, None, None, |p| inside(&root, p));
         // All that one call did is undone at once.
         if step != before.revision() && self.session.doc.revision() != step {
             (0..filed.iter().filter(|r| r.is_ok()).count()).for_each(|_| self.session.doc.join());
@@ -494,8 +497,9 @@ impl Server {
         for p in paths {
             let done = if out.is_empty() { String::new() } else { format!("{}\n", out.join("\n")) };
             let bytes = files::encode(&self.session.doc, &p, r12, look).map_err(|e| format!("{done}{e}"))?;
-            shaku_io::write_file(&p, &bytes).map_err(|e| format!("{done}{}: {e}", self.show(&p)))?;
+            let warning = files::write(&p, &bytes, self.versions.as_ref()).map_err(|e| format!("{done}{}: {e}", self.show(&p)))?;
             out.push(format!("Wrote {} ({} bytes).", self.show(&p), bytes.len()));
+            out.extend(warning.map(|m| m.to_string()));
             out.extend(files::changes(&self.session.doc, &p, r12).iter().map(|(_, m)| m.to_string()));
             let lost = files::lost(&self.session.doc, &p);
             if !lost.is_empty() {

@@ -462,6 +462,10 @@ pub fn options(io: &mut Io) -> Res {
     io.request(Request::Settings);
     Ok(())
 }
+pub fn history(io: &mut Io) -> Res {
+    io.request(Request::History);
+    Ok(())
+}
 pub fn profile(io: &mut Io) -> Res {
     io.request(Request::Profile);
     Ok(())

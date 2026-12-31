@@ -14,6 +14,7 @@ use shaku_core::*;
 use shaku_engine::{Line, Request, Session, find, i18n, input, m};
 use shaku_host::recovery::{Found, Meta, Recovery};
 use shaku_host::files;
+use shaku_host::versions::{self, Version, Versions};
 use shaku_io::Format;
 use shaku_render::Look;
 use std::path::{Path, PathBuf};
@@ -204,6 +205,7 @@ pub struct App {
     quitting: bool,
     pub shot: Shot,
     recovery: Option<Recovery>,
+    pub versions: Option<Versions>,
     pub live: Option<Live>,
     keys: u64,
     copied_at: Option<Instant>,
@@ -280,6 +282,7 @@ impl App {
             quitting: false,
             shot,
             recovery: None,
+            versions: Versions::standard(),
             live: None,
             keys: 0,
             copied_at: None,
@@ -568,6 +571,7 @@ impl App {
     }
 
     pub fn write(&mut self, p: &Path, r12: bool) -> bool {
+        let versions = self.versions.clone();
         let t = self.tab();
         t.s.cancel();
         let lost: String = files::lost(&t.s.doc, p).chars().filter(|c| !t.lossy.contains(*c)).collect();
@@ -575,12 +579,18 @@ impl App {
             self.dialog = Some(Dialog::Lossy { path: p.into(), r12, lost });
             return false;
         }
-        let done = files::encode(&t.s.doc, p, r12, Look::PAPER).and_then(|b| shaku_io::write_file(p, &b));
-        if let Err(e) = done {
-            self.fail(m!("Cannot save {}: {}", p.display(), e).to_string());
-            return false;
-        }
+        let done = files::encode(&t.s.doc, p, r12, Look::PAPER).and_then(|b| files::write(p, &b, versions.as_ref()));
+        let warning = match done {
+            Ok(w) => w,
+            Err(e) => {
+                self.fail(m!("Cannot save {}: {}", p.display(), e).to_string());
+                return false;
+            }
+        };
         t.s.info(m!("Saved {}", p.display()));
+        if let Some(m) = warning {
+            t.s.error(m);
+        }
         for (loud, m) in files::changes(&t.s.doc, p, r12) {
             if loud { t.s.error(m) } else { t.s.info(m) }
         }
@@ -590,6 +600,30 @@ impl App {
         true
     }
 
+    // ---- what was there before it was saved over --------------------------------
+
+    fn show_versions(&mut self) {
+        let Some(p) = self.tab().path.clone() else {
+            return self.tab().s.info(m!("No earlier versions of this drawing are kept yet."));
+        };
+        let list = self.versions.as_ref().map(|v| v.list(&p)).unwrap_or_default();
+        self.dialog = Some(Dialog::History(p, list));
+    }
+
+    /// As a new drawing, so that neither the file nor the drawing of now is touched.
+    pub fn open_version(&mut self, of: &Path, v: &Version) {
+        match files::open_of(&v.file, of) {
+            Ok((mut doc, _)) => {
+                files::refresh(&mut doc, |s| files::source(s, Some(of)));
+                self.add(doc);
+                let t = self.tab();
+                t.unsaved();
+                t.s.info(m!("Opened {} as it was on {}. Save it to keep it.", title(Some(of), 0), versions::date(v.at)));
+            }
+            Err(e) => self.fail(m!("Cannot open {}: {}", v.file.display(), e).to_string()),
+        }
+    }
+
     pub fn export(&mut self, ext: &str) {
         let Some(p) = self.ask_path(ext, &ext.to_uppercase()) else { return };
         self.export_to(&p);
@@ -597,12 +631,16 @@ impl App {
 
     fn export_to(&mut self, p: &Path) {
         let look = Look { mono: self.config.mono, ..Look::PAPER };
+        let versions = self.versions.clone();
         let t = self.tab();
         let csv = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("csv"));
         let bytes = if csv { Ok(files::parts_csv(&t.s.doc).into_bytes()) } else { files::encode(&t.s.doc, p, false, look) };
-        match bytes.and_then(|b| shaku_io::write_file(p, &b)) {
-            Ok(()) => {
+        match bytes.and_then(|b| files::write(p, &b, versions.as_ref())) {
+            Ok(warning) => {
                 t.s.info(m!("Wrote {}", p.display()));
+                if let Some(m) = warning {
+                    t.s.error(m);
+                }
                 let lost = files::lost(&t.s.doc, p);
                 if !lost.is_empty() {
                     t.s.error(m!("JWW has no code for these characters; they were written as 〓: {}", files::spaced(&lost)));
@@ -749,9 +787,10 @@ impl App {
     }
 
     fn requests(&mut self, ctx: &egui::Context) {
+        let versions = self.versions.clone();
         let t = self.tab();
         let dir = t.path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf).or_else(std::env::home_dir).unwrap_or_default();
-        for r in files::fulfil(&mut t.s, t.agreed.take().as_deref(), |p| Ok(dir.join(p))) {
+        for r in files::fulfil(&mut t.s, t.agreed.take().as_deref(), versions.as_ref(), |p| Ok(dir.join(p))) {
             match r {
                 Ok(m) => t.s.info(m),
                 Err(e) => t.s.log.push(Line::Error(e)),
@@ -783,6 +822,7 @@ impl App {
                     self.config.lang = l;
                     self.language();
                 }
+                Request::History => self.show_versions(),
                 Request::Profile => self.toggle_profiler(),
                 Request::Clean(on) => self.config.panels.clean(on),
                 Request::Properties => self.config.panels.side ^= true,
