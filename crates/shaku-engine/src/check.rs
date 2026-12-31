@@ -106,6 +106,7 @@ pub fn check(doc: &Document) -> Vec<Problem> {
         // What viewports show is as large as they make it, whatever scale it was drawn for.
         texts(d, seen.views.is_empty() || s != MODEL, &mut out);
         lines(d, &mut out);
+        dimensions(d, &mut out);
         // With layouts the model needs no sheet of its own.
         if s != MODEL || t.layouts.is_empty() {
             paper(d, &mut out);
@@ -445,6 +446,71 @@ fn lines(doc: &Document, out: &mut Vec<Problem>) {
             && told.insert((*id.min(&other), *id.max(&other)))
         {
             out.push(found(m!("Object #{} ends at {}, {} away from #{} at {}: they should meet", id, at(*p), num(d), other, at(q)), BBox::new(*p, q), [*id, other]));
+        }
+    }
+}
+
+/// A linear dimension seen along its own direction.
+struct Span<'a> {
+    id: Id,
+    d: &'a Dimension,
+    from: f64,
+    to: f64,
+    /// How far to the side its line is.
+    side: f64,
+    shown: f64,
+    decimals: u8,
+}
+
+/// Numbers that are not true, and parts that do not add up to the whole.
+fn dimensions(doc: &Document, out: &mut Vec<Problem>) {
+    let tol = 1e-3 * doc.settings().scale.max(1.0);
+    let mut along: BTreeMap<(i64, i64), Vec<Span>> = BTreeMap::new();
+    for (id, e) in doc.iter().filter(|(i, e)| doc.is_visible(*i, e)) {
+        let Kind::Dimension(d) = &e.kind else { continue };
+        let Some((shown, decimals)) = d.number() else { continue };
+        let real = d.value();
+        // Less than one in the last place is rounding, also where somebody made the sum come out right.
+        // Far away, numbers have fewer places than the style asks for.
+        let place = (0.1f64.powi(decimals.into()) * (1.0 - 1e-6)).max(shown * 1e-14);
+        // Metres on a drawing in millimetres, or the other way round.
+        let units: &[f64] = if matches!(d.kind, DimKind::Angular { .. }) { &[1.0] } else { &[1.0, 1e-3, 1e3] };
+        let Some(unit) = units.iter().find(|u| (real * **u - shown).abs() < place) else {
+            let b = doc.bbox_of(&e.kind);
+            out.push(found(m!("Dimension #{} at {} says {}, but measures {}", id, at(b.center()), d.label(), num(real)), b, [id]));
+            continue;
+        };
+        if let DimKind::Linear { a, b, at, angle } = d.kind {
+            let turn = (angle.rem_euclid(std::f64::consts::PI) * 1e6).round() as i64 % 3_141_593;
+            let u = Vec2::polar(turn as f64 / 1e6, 1.0);
+            let (p, q) = (a.dot(u), b.dot(u));
+            let unit = (unit * d.style.factor * 1e6).round() as i64;
+            along.entry((turn, unit)).or_default().push(Span { id, d, from: p.min(q), to: p.max(q), side: at.dot(u.perp()), shown, decimals });
+        }
+    }
+    for v in along.values_mut() {
+        v.sort_by(|a, b| a.from.total_cmp(&b.from).then(a.to.total_cmp(&b.to)));
+        let starts = |x: f64| v[v.partition_point(|s| s.from < x - tol)..].iter().take_while(move |s| s.from <= x + tol);
+        for all in v.iter() {
+            // The chain nearest to it: the others are measured by dimensions of their own.
+            let mut firsts: Vec<&Span> = starts(all.from).filter(|s| s.to < all.to - tol && s.to > s.from + tol).collect();
+            firsts.sort_by(|a, b| (a.side - all.side).abs().total_cmp(&(b.side - all.side).abs()));
+            let chain = firsts.into_iter().find_map(|first| {
+                let mut chain = vec![first];
+                while let Some(last) = chain.last().filter(|s| s.to < all.to - tol) {
+                    chain.push(starts(last.to).find(|s| (s.side - first.side).abs() <= tol && s.to > s.from + tol && s.to <= all.to + tol)?);
+                }
+                Some(chain)
+            });
+            let Some(chain) = chain else { continue };
+            let sum: f64 = chain.iter().map(|s| s.shown).sum();
+            if (sum - all.shown).abs() < (0.5 * 0.1f64.powi(all.decimals.into())).max(5e-4) {
+                continue;
+            }
+            let mut parts: Vec<Id> = chain.iter().map(|s| s.id).collect();
+            parts.sort_unstable();
+            let msg = m!("Dimensions {} add up to {}, but #{} over the same length says {}", ids(&parts), num(sum), all.id, all.d.label());
+            out.push(these(doc, msg, [parts, vec![all.id]].concat(), &[]));
         }
     }
 }

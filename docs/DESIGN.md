@@ -410,6 +410,9 @@ What an AI pays for is the text it reads, the text it writes and the number of r
   line ends that just miss each other, text that is too small, and anything outside the frame, the title block or the sheet. Each has its place, the object numbers and, where known, how to mend it.
   Gaps of less than a thousandth of a millimetre on paper are rounding and not told, and all lines through one text are one problem.
   Otherwise the real mistakes drown: this halved what is told about the drawings that come with Jw_cad.
+  A dimension is compared by the number people read: a replaced text that is a plain number has to be the measured value, and a chain has to add up to the dimension over it.
+  Less than one in the last place passes, because writing 333.34 once is how a chain of thirds is made to come out right. So does a factor of 1000, metres on a drawing in millimetres.
+  Only the nearest chain is compared, and a part that is already told as wrong is left out, so that one mistake is told once.
   Only objects near each other are compared (`near` in `shaku-core`), so about 75,000 objects take around 0.2 seconds.
 - **Layouts**: replies cover the whole drawing and say when the space has changed. Problems on a layout begin with its name, and `look` and `list` take
   that name, so a sheet can be checked without going there. With layouts, the model is no longer compared with a sheet.

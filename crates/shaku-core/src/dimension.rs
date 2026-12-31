@@ -147,9 +147,43 @@ impl Dimension {
         }
     }
 
+    /// The measured value in the unit it is written in.
+    pub fn value(&self) -> f64 {
+        self.measurement() * if matches!(self.kind, DimKind::Angular { .. }) { 1.0 } else { self.style.factor }
+    }
+
+    /// The number people read, and its decimals. None if the text says more than a number, such as `3-1200`.
+    pub fn number(&self) -> Option<(f64, u8)> {
+        let Some(t) = self.text.as_deref().filter(|t| !t.is_empty() && *t != "<>") else {
+            let d = self.style.decimals.min(8);
+            let k = 10f64.powi(d.into());
+            return Some(((self.value() * k).round() / k, d));
+        };
+        // Japanese texts may have wide digits.
+        let t: String = t.chars().map(|c| if ('！'..='～').contains(&c) { char::from_u32(c as u32 - 0xFEE0).unwrap_or(c) } else { c }).collect();
+        let t = t.trim();
+        let t = t.strip_prefix(self.style.prefix.trim()).unwrap_or(t);
+        let t = t.strip_suffix(self.style.suffix.trim()).unwrap_or(t).trim();
+        // A radius that says φ gives another size than the one measured.
+        let t = match self.kind {
+            DimKind::Radius { .. } => t.strip_prefix('R'),
+            DimKind::ArcLength { .. } => t.strip_prefix('⌒'),
+            DimKind::Angular { .. } => t.strip_suffix('°'),
+            _ => t.strip_prefix(['φ', 'Φ', 'ø', 'Ø', '⌀']),
+        }
+        .unwrap_or(t);
+        let t = t.strip_suffix("mm").unwrap_or(t).trim();
+        let (whole, part) = t.split_once('.').unwrap_or((t, ""));
+        let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+        // `12,5` is no thousand.
+        let mut groups = whole.split(',');
+        let first = groups.next().unwrap_or("");
+        let whole_ok = !first.is_empty() && digits(first) && (first.len() <= 3 || !whole.contains(',')) && groups.all(|g| g.len() == 3 && digits(g));
+        (whole_ok && digits(part) && part.len() <= 8).then(|| t.replace(',', "").parse().ok()).flatten().map(|v| (v, part.len() as u8))
+    }
+
     pub fn label(&self) -> String {
-        let k = if matches!(self.kind, DimKind::Angular { .. }) { 1.0 } else { self.style.factor };
-        let m = self.style.format(self.measurement() * k);
+        let m = self.style.format(self.value());
         let v = match self.kind {
             DimKind::Linear { .. } | DimKind::Ordinate { .. } => m,
             DimKind::ArcLength { .. } => format!("⌒{m}"),
@@ -375,5 +409,24 @@ mod tests {
         assert_eq!(d.label(), "(約50 mm)");
         let a = Dimension::new(DimKind::Angular { v: Vec2::ZERO, a: vec2(5., 0.), b: vec2(0., 5.), at: vec2(3., 3.) }, st);
         assert_eq!(a.label(), "約90° mm");
+    }
+
+    #[test]
+    fn numbers_in_texts() {
+        let st = DimStyle { factor: 0.5, prefix: "約".into(), suffix: " mm".into(), ..DimStyle::default() };
+        let line = Dimension::aligned(vec2(0., 0.), vec2(100., 0.), vec2(0., 9.), st);
+        let of = |d: &Dimension, t: &str| Dimension { text: Some(t.into()), ..d.clone() }.number();
+        assert_eq!(line.number(), Some((50.0, 2)));
+        assert_eq!(of(&line, "<>"), Some((50.0, 2)));
+        for (t, n) in [("2500", (2500.0, 0)), ("12,500.50", (12500.5, 2)), ("約 40 mm", (40.0, 0)), ("３，０００", (3000.0, 0)), ("φ50", (50.0, 0)), ("7.", (7.0, 0))] {
+            assert_eq!(of(&line, t), Some(n), "{t}");
+        }
+        for t in ["3-1200", "<> or less", "(<>)", "12,5", "1234,567", "1,2345", "-5", ".5", "1.2.3", "R50", "100±0.1", "W", " ", ","] {
+            assert_eq!(of(&line, t), None, "{t}");
+        }
+        let r = Dimension::new(DimKind::Radius { c: Vec2::ZERO, on: vec2(5., 0.), at: vec2(9., 0.) }, DimStyle::default());
+        assert_eq!((of(&r, "R5"), of(&r, "φ10")), (Some((5.0, 0)), None));
+        let a = Dimension::new(DimKind::Angular { v: Vec2::ZERO, a: vec2(5., 0.), b: vec2(0., 5.), at: vec2(3., 3.) }, DimStyle { factor: 2.0, ..DimStyle::default() });
+        assert_eq!((a.number(), of(&a, "90°"), of(&a, "45°30'")), (Some((90.0, 2)), Some((90.0, 0)), None));
     }
 }
