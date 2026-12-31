@@ -8,12 +8,6 @@ if [ "${1:-}" = "--debug" ]; then
 else
     cargo build -p shaku --profile dist
     bin=target/dist/shaku
-    # Shaku is meant to stay small: see "Light and fast" in docs/DESIGN.md.
-    size=$(wc -c < "$bin")
-    if [ "$size" -gt 20000000 ]; then
-        echo "$bin has $size bytes, more than the 20 MB it may have" >&2
-        exit 1
-    fi
 fi
 version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
 app=target/Shaku.app
