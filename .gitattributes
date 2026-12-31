@@ -1,0 +1,2 @@
+# Files are the same on every system. Git for Windows would change the ends of lines, which tests compare.
+* -text

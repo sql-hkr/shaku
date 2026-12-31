@@ -455,3 +455,5 @@ What an AI pays for is the text it reads, the text it writes and the number of r
 - engine: runs commands from scripts and checks the resulting objects. Also checks for missing and duplicate translation keys.
 - engine `large`: cursor movement and previews do not slow down with 100,000 objects.
 - How long things take is measured, not tested, because it depends on the computer: `cargo run --release -p shaku-host --example speed`.
+- GitHub Actions (`.github/workflows`) runs the tests on macOS, Windows and Linux, clippy, a build with the oldest Rust that `README.md` names, and compares the
+  dependencies with the known vulnerabilities, each week too. Tests with real JWW and DWG files run only on the computer that has them.
