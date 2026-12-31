@@ -35,7 +35,7 @@ cargo run --release
 cargo run --release drawings/pump-room.shaku     # with a drawing
 ```
 
-To build an app for macOS (`target/Shaku.app`):
+To build an app for macOS (`target/Shaku.app`), which also needs Python 3:
 
 ```bash
 scripts/bundle-macos.sh

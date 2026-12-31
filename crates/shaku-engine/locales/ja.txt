@@ -469,6 +469,7 @@ Home = ホーム
 In JWW, dimensions and hatches become plain lines and texts. Keep a .shaku file to edit them later. = JWWでは寸法とハッチングが普通の線と文字になります。あとで編集するには .shaku でも保存してください。
 Layer {} = 画層{}
 Length = 長さ
+Licenses = ライセンス
 Lineweights = 線の太さ
 Lock or unlock = ロック/ロック解除
 Measured = 計測値

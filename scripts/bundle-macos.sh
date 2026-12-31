@@ -22,6 +22,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/shaku.new"
 mv -f "$app/Contents/MacOS/shaku.new" "$app/Contents/MacOS/shaku"
 cp crates/shaku/icon/Shaku.icns "$app/Contents/Resources/"
+scripts/licenses.py "$app/Contents/Resources/licenses.txt"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

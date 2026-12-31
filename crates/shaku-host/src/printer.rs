@@ -87,7 +87,8 @@ pub fn view(doc: &Document, setup: &print::Setup, title: &str) -> Result<PathBuf
     Ok(p)
 }
 
-fn open(p: &Path) -> std::io::Result<()> {
+/// Shows a file in the program the system has for it.
+pub fn open(p: &Path) -> std::io::Result<()> {
     let program = if cfg!(target_os = "macos") {
         "open"
     } else if cfg!(windows) {
