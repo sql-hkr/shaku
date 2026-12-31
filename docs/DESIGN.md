@@ -278,10 +278,11 @@ Being light, fast and easy is what Shaku competes on. Where fast and light confl
 ### Releases (`.github/workflows/release.yml`)
 
 A pull request that raises the version starts a release: `version` in `Cargo.toml`, then `cargo check` for `Cargo.lock` and
-`python3 scripts/icon.py banner > docs/banner.svg`. Once it is merged, GitHub tests again, makes the packages and puts them into a draft.
+`python3 scripts/icon.py banner > docs/banner.svg`. Once it is merged, GitHub makes the packages and puts them into a draft.
 
 - So nothing gets out that was not reviewed and tested, and the tag, which is made on publishing, always agrees with the version.
-- A person opens the packages and publishes the draft. No test sees whether the window opens on a computer of somebody else.
+- The tests run once for each commit, in CI. The draft does not wait for them, but says so to the person who publishes it.
+- That person opens the packages first. No test sees whether the window opens on a computer of somebody else.
 - Published files are never replaced, as Homebrew and others keep their checksums. A mistake gets a new version.
 - The program for Windows contains the C library, so it is a single file that starts on a new Windows.
 
