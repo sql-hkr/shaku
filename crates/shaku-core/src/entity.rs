@@ -833,6 +833,10 @@ impl Spline {
         let (lo, hi) = self.domain();
         let mut s = self.clone();
         let p = s.degree;
+        // Both ends at one knot leave nothing between them: a point, but still a valid curve.
+        if t1 - t0 < 1e-11 {
+            return Spline { degree: p, knots: [vec![0.0; p + 1], vec![1.0; p + 1]].concat(), ctrl: vec![self.point(t0); p + 1], weights: vec![] };
+        }
         let at = |t: f64| lo + (hi - lo) * t;
         for x in [at(t0), at(t1)] {
             // Snap to an existing knot to avoid slivers.
@@ -942,6 +946,12 @@ mod tests {
             let t = i as f64 / 10.0;
             assert!(q.point(t).near(s.point(0.2 + 0.5 * t), 1e-9), "{t}");
         }
+        // Nothing of it, at the ends and between: still a curve, of no length.
+        for t in [0.0, 0.4, 1.0] {
+            let q = s.sub(t, t);
+            assert!(q.is_valid() && q.point(0.5).near(s.point(t), 1e-9) && Curve::Spline(q).length() < 1e-9, "{t}");
+        }
+        assert!(Curve::Spline(s.clone()).at_length(0.0) < 1e-9);
         assert!(s.reversed().point(0.3).near(s.point(0.7), 1e-9));
     }
 
