@@ -343,10 +343,16 @@ fn a_window_shows_what_a_short_connection_drew() {
     use shaku_host::live::{Change, Watcher};
     let mut t = T::new("live-short");
     let folder = t.dir.join("live");
+    let start = std::time::SystemTime::now();
     let mut w = Watcher::start(&folder).unwrap();
     t.s.show_in_windows(&folder).unwrap();
     t.ok("draw", json!({"commands": "CIRCLE 50,50 5"}));
     t.s = Server::new(&t.dir.join("root")).unwrap();
+    // As if it had been written at once on Windows, where the times of files are behind the clock.
+    let dir = std::fs::read_dir(&folder).unwrap().flatten().map(|e| e.path()).find(|p| p.is_dir()).unwrap();
+    let f = std::fs::File::options().write(true).open(dir.join("drawing.shaku")).unwrap();
+    f.set_modified(start - std::time::Duration::from_millis(16)).unwrap();
+    drop(f);
     // The server came and went between two looks.
     let c = w.poll();
     assert!(matches!(&c[..], [Change::Drawing(a, doc, _), Change::Ended(b)] if a == b && doc.len() == 1 && !a.exists()));
