@@ -1,0 +1,34 @@
+name: Known vulnerabilities
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # New ones are found while nothing changes here.
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: "0.23.0"
+      SHA256: b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Get cargo-audit
+        run: |
+          name="cargo-audit-x86_64-unknown-linux-gnu-v$VERSION"
+          curl -fsSL -o audit.tgz "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v$VERSION/$name.tgz"
+          echo "$SHA256  audit.tgz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/audit"
+          tar -xzf audit.tgz -C "$RUNNER_TEMP/audit"
+      # Compares Cargo.lock with the RustSec advisories.
+      - run: '"$(find "$RUNNER_TEMP/audit" -type f -name cargo-audit)" audit'
