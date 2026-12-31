@@ -94,6 +94,20 @@ fn draw_look_and_save() {
 }
 
 #[test]
+fn saving_again_keeps_the_version_before() {
+    let mut t = T::new("again");
+    let v = shaku_host::versions::Versions::at(&t.dir.join("versions"));
+    t.s.versions = Some(v.clone());
+    for n in 1..=3 {
+        t.ok("draw", json!({"commands": format!("LINE 0,{n}0 50,{n}0")}));
+        t.ok("save", json!({"path": "a.shaku", "overwrite": true}));
+    }
+    let list = v.list(&t.dir.join("root/a.shaku"));
+    let lines: Vec<usize> = list.iter().map(|v| shaku_host::files::open(&v.file).unwrap().0.total()).collect();
+    assert_eq!(lines, [2, 1]);
+}
+
+#[test]
 fn mistakes_keep_what_was_right() {
     let mut t = T::new("mistakes");
     let e = t.err("draw", json!({"commands": "LINE 20,20 50,20\n\nCIRCEL 5,5 3\nLINE 0,0 1,1"}));

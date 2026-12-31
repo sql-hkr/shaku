@@ -23,16 +23,7 @@ const SELECTED: &str = "selected.json";
 
 /// Next to the settings of the window.
 pub fn folder() -> Option<PathBuf> {
-    let home = std::env::home_dir();
-    let var = |n: &str| std::env::var_os(n).map(PathBuf::from).filter(|p| p.is_absolute());
-    let data = if cfg!(target_os = "macos") {
-        home?.join("Library/Application Support/shaku")
-    } else if cfg!(windows) {
-        var("APPDATA")?.join("shaku").join("data")
-    } else {
-        var("XDG_DATA_HOME").or_else(|| Some(home?.join(".local/share")))?.join("shaku")
-    };
-    Some(data.join("live"))
+    Some(crate::data_folder()?.join("live"))
 }
 
 /// What goes with the drawing.

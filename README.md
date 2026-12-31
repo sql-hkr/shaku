@@ -61,6 +61,10 @@ Before saving a JWW file, Shaku asks about characters the format has no code for
 Every minute, Shaku keeps a copy of drawings that are not saved. It never touches your own file.
 After a crash, the next start offers to restore them. Change the interval in the settings (`OPTIONS`).
 
+When a drawing is saved over, by you, an AI or `shaku convert`, Shaku keeps what the file held before: the last 20 versions of each drawing, or as many as you choose.
+`DWGHISTORY` (File > Drawing history…) lists them with date and size and opens one as a new drawing. They lie with the settings of Shaku, not beside the drawing,
+and together take at most 1 GB. `shaku history plan.jww` lists the files.
+
 ## Printing
 
 `PLOT` (⌘P, or Ctrl+P on Windows and Linux) shows a preview and lets you choose the area, the paper (A0 to A5, JIS B2 to B5),

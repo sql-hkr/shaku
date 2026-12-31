@@ -17,6 +17,7 @@ use shaku_engine::fields::{self, Field};
 use shaku_engine::{Command, Line, Value, Want, cmd, find, input, m, search};
 use shaku_host::files;
 use shaku_host::recovery::Found;
+use shaku_host::versions::{self, Version};
 use shaku_io::Format;
 use shaku_render::{Fill, Ink, Options, Pen, Sink, draw_entity, triangulate};
 use shaku_symbols::{Category, LIBRARY, Symbol};
@@ -66,6 +67,8 @@ pub enum Dialog {
     Lossy { path: PathBuf, r12: bool, lost: String },
     /// Drawings of a program that ended without saving them.
     Recover(Vec<Found>),
+    /// A drawing, and what was in its file before it was saved over.
+    History(PathBuf, Vec<Version>),
     Message(String),
     About,
 }
@@ -772,6 +775,9 @@ fn file_menu(app: &mut App, ui: &mut Ui) {
         ui.separator();
         ui.checkbox(&mut app.config.mono, t!("Black and white"));
     });
+    if item(ui, t!("Drawing history…"), "") {
+        app.run("DWGHISTORY");
+    }
     if item(ui, t!("Plot…"), &format!("{cmd}P")) {
         app.run("PLOT");
     }
@@ -1918,6 +1924,38 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
                 None => Some(Dialog::Recover(found)),
             }
         }
+        Dialog::History(of, list) => {
+            let mut pick = None;
+            let shut = egui::Modal::new(egui::Id::unique("versions")).show(ctx, |ui| {
+                ui.set_width(440.0);
+                ui.heading(t!("Drawing history"));
+                ui.add_space(6.0);
+                let name = crate::app::title(Some(&of), 0);
+                ui.label(if list.is_empty() { t!("No earlier versions of this drawing are kept yet.").to_string() } else { m!("What was in {} before it was saved over:", name).to_string() });
+                ui.add_space(6.0);
+                ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                    egui::Grid::new("versions").num_columns(4).striped(true).spacing(vec2(20.0, 6.0)).show(ui, |ui| {
+                        for v in &list {
+                            ui.label(versions::date(v.at));
+                            ui.weak(ago(v.at));
+                            ui.weak(versions::size(v.size));
+                            if ui.button(t!("Open")).on_hover_text(t!("Opens as a new drawing. The file stays as it is.")).clicked() {
+                                pick = Some(v);
+                            }
+                            ui.end_row();
+                        }
+                    });
+                });
+                ui.add_space(12.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.button(t!("Close")).clicked()).inner
+            });
+            if let Some(v) = pick {
+                app.open_version(&of, v);
+                app.dialog.take()
+            } else {
+                (!shut.inner).then_some(Dialog::History(of, list))
+            }
+        }
         Dialog::Print => crate::print::show(app, ctx),
         Dialog::Settings => settings(app, ctx).then_some(Dialog::Settings),
     };
@@ -1981,6 +2019,20 @@ fn settings(app: &mut App, ctx: &egui::Context) -> bool {
                     }
                 });
             });
+            if let Some(v) = app.versions.clone() {
+                row(ui, t!("Earlier versions"), |ui| {
+                    let name = |n: usize| if n == 0 { t!("None").to_string() } else { m!("{} for each drawing", n).to_string() };
+                    let (now, mut new) = (v.number(), v.number());
+                    egui::ComboBox::from_id_salt("versions").selected_text(name(now)).show_ui(ui, |ui| {
+                        for n in [5, 10, 20, 50, 0] {
+                            ui.selectable_value(&mut new, n, name(n));
+                        }
+                    });
+                    if let Some(Err(e)) = (new != now).then(|| v.choose(new)) {
+                        app.tab().s.error(m!("Cannot save {}: {}", t!("Options"), e));
+                    }
+                });
+            }
             ui.separator();
             heading(ui, t!("Language"));
             ui.horizontal(|ui| {

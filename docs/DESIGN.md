@@ -122,6 +122,15 @@ Dependencies go one way only, from top to bottom.
 - A copy of a drawing shares its objects and is therefore cheap (a few ms for 100,000 objects). Writing is done on another thread.
 - "Quit" in the macOS menu ends the program without asking, so copies are left in that case too.
 
+### Earlier versions (shaku-host `versions`)
+
+- `files::write` is the one way to a drawing file for the window, the CLI and MCP, so none of them can forget to keep what was there.
+- A version is a copy of the file, not a `.shaku` made from it: what a reader of Shaku would lose is still in it, and nothing has to be understood to keep it.
+- The number to keep lies with the versions and not with the settings of the window, which programs without a window do not read.
+- They are found by the path of the drawing. One that was moved or renamed starts anew; its versions stay until their space is needed.
+- Going down in number removes older ones only when the drawing is saved again, and 0 removes none, so that a slip in the settings costs nothing.
+- If the copy fails, saving goes on and says so. Not saving would lose more.
+
 ### Printing (shaku-render `print`, shaku-host `printer`)
 
 - The calculation that turns area, paper, orientation and scale into one `Page` is only in `Setup::layout`.

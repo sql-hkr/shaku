@@ -1,6 +1,7 @@
 use shaku_core::*;
 use shaku_host::files;
 use shaku_host::recovery::{Meta, Recovery};
+use shaku_host::versions::{NUMBER, Versions};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -109,4 +110,74 @@ fn failures_are_reported() {
         }
     }
     assert!(r[0].is_err() && r[1].is_ok(), "{r:?}");
+}
+
+#[test]
+fn saving_over_a_file_keeps_what_was_there() {
+    let root = Dir::new("versions");
+    let (work, v) = (root.0.join("現場"), Versions::at(&root.0.join("versions")));
+    std::fs::create_dir_all(&work).unwrap();
+    let p = work.join("図面.jww");
+    let save = |lines: usize| {
+        let b = files::encode(&drawing(lines), &p, false, shaku_render::Look::PAPER).unwrap();
+        assert!(files::write(&p, &b, Some(&v)).unwrap().is_none());
+        b
+    };
+    let first = save(1);
+    assert!(v.list(&p).is_empty());
+    let saved = std::fs::metadata(&p).unwrap().modified().unwrap();
+    save(2);
+    // Nothing new, nothing kept.
+    save(2);
+    save(3);
+    // Another program finds them, the newest first, byte for byte and with the time they were saved.
+    let v = Versions::at(&root.0.join("versions"));
+    let list = v.list(&p);
+    assert_eq!(list.len(), 2);
+    assert_eq!(std::fs::read(&list[1].file).unwrap(), first);
+    assert!(saved.duration_since(list[1].at).unwrap().as_millis() < 1);
+    let lines: Vec<usize> = list.iter().map(|v| files::open_of(&v.file, &p).unwrap().0.total() - 1).collect();
+    assert_eq!(lines, [2, 1]);
+    // Nothing lies about beside the drawing, and a drawing of that name elsewhere has none.
+    assert_eq!(std::fs::read_dir(&work).unwrap().count(), 1);
+    assert!(v.list(&root.0.join("図面.jww")).is_empty());
+    // They are there when the file is gone.
+    std::fs::remove_file(&p).unwrap();
+    assert_eq!(v.list(&p), list);
+}
+
+#[test]
+fn as_many_versions_as_chosen() {
+    let root = Dir::new("number");
+    let (v, p) = (Versions::at(&root.0.join("versions")), root.0.join("a.dxf"));
+    std::fs::create_dir_all(&root.0).unwrap();
+    assert_eq!(v.number(), NUMBER);
+    v.choose(3).unwrap();
+    let save = |n: usize| assert!(files::write(&p, n.to_string().as_bytes(), Some(&v)).unwrap().is_none());
+    let kept = || v.list(&p).iter().map(|v| std::fs::read_to_string(&v.file).unwrap()).collect::<Vec<_>>();
+    (0..6).for_each(save);
+    assert_eq!(kept(), ["4", "3", "2"]);
+    // With none, those there stay as they are.
+    v.choose(0).unwrap();
+    save(6);
+    assert_eq!(kept(), ["4", "3", "2"]);
+    v.choose(2).unwrap();
+    save(7);
+    assert_eq!(kept(), ["6", "4"]);
+    // Exports can be made again.
+    let pdf = root.0.join("a.pdf");
+    (0..2).for_each(|n: u8| assert!(files::write(&pdf, &[n], Some(&v)).unwrap().is_none()));
+    assert!(v.list(&pdf).is_empty());
+}
+
+#[test]
+fn a_version_that_cannot_be_kept_does_not_stop_saving() {
+    let root = Dir::new("unkept");
+    std::fs::create_dir_all(&root.0).unwrap();
+    let (p, file) = (root.0.join("a.jww"), root.0.join("versions"));
+    std::fs::write(&file, "in the way").unwrap();
+    std::fs::write(&p, "old").unwrap();
+    let said = files::write(&p, b"new", Some(&Versions::at(&file))).unwrap().unwrap().to_string();
+    assert!(said.contains("could not be kept"), "{said}");
+    assert_eq!(std::fs::read(&p).unwrap(), b"new");
 }

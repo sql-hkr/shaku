@@ -1,4 +1,5 @@
-//! `shaku convert | render | info | run | parts | mcp`.
+//! `shaku convert | render | info | run | parts | history | mcp`.
+use crate::versions::{self, Versions};
 use crate::{files, live, mcp, printer};
 use serde_json::{Value, json};
 use shaku_core::*;
@@ -19,6 +20,7 @@ Shaku - 2D CAD
   shaku info IN                       show what is in a drawing
   shaku run SCRIPT [IN] [-o OUT]      run commands, one per line (\"-\" reads standard input)
   shaku parts IN [-o OUT.csv]         parts list of a schematic
+  shaku history FILE                  what was in a drawing before it was saved over: date, size and file
   shaku mcp [--root DIR] [--show]     MCP server on standard input and output
                                       an open window shows what it draws; --show opens
                                       one for the first drawing
@@ -60,6 +62,7 @@ pub fn main(args: &[String]) -> Option<i32> {
         Some("info") => info(&a[1..]),
         Some("run") => run(&a[1..]),
         Some("parts") => parts(&a[1..]),
+        Some("history") => history(&a[1..]),
         Some("mcp") => serve(&a[1..]),
         Some("help" | "--help" | "-h") => {
             print!("{HELP}");
@@ -116,7 +119,9 @@ fn load(p: &str) -> Result<shaku_core::Document, String> {
 fn write(doc: &shaku_core::Document, out: &str, r12: bool, look: Look) -> Res {
     let p = Path::new(out);
     let data = files::encode(doc, p, r12, look).map_err(|e| format!("{out}: {e}"))?;
-    shaku_io::write_file(p, &data).map_err(|e| format!("{out}: {e}"))?;
+    if let Some(m) = files::write(p, &data, Versions::standard().as_ref()).map_err(|e| format!("{out}: {e}"))? {
+        eprintln!("{m}");
+    }
     for (_, m) in files::changes(doc, p, r12) {
         eprintln!("{out}: {m}");
     }
@@ -193,7 +198,7 @@ fn run(a: &[&str]) -> Res {
         }
     }
     r?;
-    for r in files::fulfil(&mut s, None, |p| Ok(p.into())) {
+    for r in files::fulfil(&mut s, None, None, |p| Ok(p.into())) {
         println!("{}", r?);
     }
     match opt.iter().find(|o| o.0 == "-o") {
@@ -215,6 +220,14 @@ fn parts(a: &[&str]) -> Res {
     }
 }
 
+fn history(a: &[&str]) -> Res {
+    let [p] = a else { return Err(HELP.into()) };
+    for v in Versions::standard().map(|v| v.list(Path::new(p))).unwrap_or_default() {
+        println!("{}  {:>8}  {}", versions::date(v.at), versions::size(v.size), v.file.display());
+    }
+    Ok(())
+}
+
 fn serve(a: &[&str]) -> Res {
     let (pos, opt) = split(a, &["--show"], &["--root"])?;
     if !pos.is_empty() {
@@ -225,6 +238,7 @@ fn serve(a: &[&str]) -> Res {
         None => std::env::current_dir().map_err(|e| e.to_string())?,
     };
     let mut s = mcp::Server::new(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+    s.versions = Versions::standard();
     // Drawing works without a window to show it in.
     if let Some(folder) = live::folder() {
         if let Err(e) = s.show_in_windows(&folder) {
