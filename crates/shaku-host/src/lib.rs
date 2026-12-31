@@ -2,6 +2,7 @@
 pub mod cli;
 pub mod connect;
 pub mod files;
+pub mod licenses;
 pub mod live;
 pub mod mcp;
 pub mod printer;

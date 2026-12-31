@@ -1834,7 +1834,13 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
         },
         Dialog::About => {
             let s = m!("Version {}. Free software under the GNU General Public License, version 3.", env!("CARGO_PKG_VERSION")).to_string();
-            if ask("Shaku", s, &[t!("OK")]).is_some() { None } else { Some(Dialog::About) }
+            let file = shaku_host::licenses::find();
+            let buttons = [t!("OK"), t!("Licenses")];
+            match (ask("Shaku", s, &buttons[..if file.is_some() { 2 } else { 1 }]), file) {
+                (Some(1), Some(p)) => shaku_host::printer::open(&p).err().map(|e| Dialog::Message(format!("{}: {e}", p.display()))),
+                (Some(_), _) => None,
+                _ => Some(Dialog::About),
+            }
         }
         Dialog::Unsaved => {
             let s = m!("{} has changes that are not saved.", app.tab().title()).to_string();

@@ -49,6 +49,8 @@ jobs:
             target
           key: test-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
       - run: cargo test --locked --workspace --no-fail-fast
+      # Fails for a new crate whose licence does not go with GPL-3.0. What is linked in differs by system.
+      - run: python3 scripts/licenses.py target/licenses.txt
 
   clippy:
     runs-on: ubuntu-latest

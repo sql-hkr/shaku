@@ -272,6 +272,8 @@ Being light, fast and easy is what Shaku competes on. Where fast and light confl
 - Of the fonts, those after the main ones are large (47 MB on macOS) and seldom needed, so each is read when a character is in none of those before it.
 - What people get is built with the profile `dist`, which takes minutes. `--release` is for working. The script for the app stops if the program is over 20 MB.
 - `crates/shaku/tests/budget.rs` limits the number of packages, those of packages included, to 445. A new one needs a reason, written down here.
+- Packages carry the licences of all that is linked in. `scripts/licenses.py` writes them anew for each package, as a list kept by hand would soon be wrong.
+  It stops at a licence that is not known to go with GPL-3.0, and CI runs it on each system. About Shaku opens the list; a program built without a package has none.
 
 ### The clean screen
 
