@@ -183,8 +183,10 @@ pub struct Watcher {
 impl Watcher {
     pub fn start(root: &Path) -> io::Result<Watcher> {
         private_dir(root)?;
+        // The times of files are behind the clock, by up to 16 ms on Windows.
+        let since = SystemTime::now() - Duration::from_millis(100);
         // With several windows, one holding it is enough.
-        Ok(Watcher { root: root.into(), _lock: hold(&root.join(WINDOW)).ok(), seen: HashMap::new(), since: SystemTime::now() })
+        Ok(Watcher { root: root.into(), _lock: hold(&root.join(WINDOW)).ok(), seen: HashMap::new(), since })
     }
 
     /// Are there servers to look after?
