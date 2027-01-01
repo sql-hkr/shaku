@@ -380,6 +380,13 @@ under white letters (emilk/egui#9420). This needs `winit` by name, which eframe 
 Windows takes the icon of a program from inside the `.exe`. `build.rs` writes `Shaku.ico` as a resource for the linker, which is 30 lines instead of a crate that needs the tools of the Windows SDK.
 `docs/banner.svg` at the top of the README is an SVG that moves by itself: the solid turns from one view to the next, and the commands of `examples/motor-starter.txt` run by. A GIF was twenty times as large.
 
+### When the window cannot open (`start`)
+
+Without graphics there is no window to say so, and a release build on Windows has no console either. The reason then goes into a message of the system
+and into `start-error.txt` next to the settings. wgpu already takes a device that draws with the processor if it finds no other. If a graphics card is there but
+fails, the message offers that device (`--software`), which Windows always has and Ubuntu with `mesa-vulkan-drivers`; macOS has none.
+`WGPU_BACKEND=none` makes the start fail on purpose. With `--shot` there is no message, as nobody is there to close it.
+
 ### Themes
 
 A color scheme is a table of roles (30 of them, such as `window`, `accent`, `canvas` and `snap`). The drawing code refers only to roles.

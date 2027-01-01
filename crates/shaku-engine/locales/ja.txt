@@ -796,6 +796,12 @@ Specify turn, left is positive = 回す角度を指定（左が正）
 Heading = 向き
 Turn = 回す
 
+# ---- No window
+Shaku could not open its window: {} = Shakuのウィンドウを開けませんでした: {}
+Updating the driver of the graphics card often helps. = グラフィックカードのドライバーを更新すると、直ることがよくあります。
+The reason is also in this file, for a report: {} = 原因はこのファイルにも書きました。報告のときに添えてください: {}
+Start without the graphics card? Large drawings are slow then. = グラフィックカードを使わずに起動しますか? 大きな図面では遅くなります。
+
 # ---- Words that mean two things, and fields of symbols
 Multiline = マルチライン
 Layer properties = 画層プロパティ管理
