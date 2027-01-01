@@ -65,25 +65,34 @@ fn main() {
     // Windows puts a new window a little to the right and down, so that on many screens the command line ends up below the
     // edge. Only the first start: after that the size of the last time counts.
     let maximized = cfg!(windows) && !shot.on();
-    let mut options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_icon(icon).with_title("Shaku").with_app_id("shaku").with_inner_size(size).with_min_inner_size([760.0, 480.0]).with_maximized(maximized),
-        multisampling: SAMPLES,
-        depth_buffer: gpu::DEPTH,
-        persist_window: !shot.on(),
-        ..Default::default()
-    };
-    if software {
-        start::without_card(&mut options);
-    }
     let (ask, chosen) = (!shot.on(), lang.clone());
-    let r = eframe::run_native("Shaku", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, SAMPLES, &files, lang, shot, trace)))));
-    if let Err(e) = r {
-        eprintln!("shaku: {e}");
-        if ask {
-            start::failed(&e.to_string(), chosen.as_deref(), software, &args);
+    let (mut parts, mut why) = (Some((lang, shot, trace)), None);
+    for (backends, samples) in start::ways(software) {
+        let mut options = eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default().with_icon(icon.clone()).with_title("Shaku").with_app_id("shaku").with_inner_size(size).with_min_inner_size([760.0, 480.0]).with_maximized(maximized),
+            multisampling: samples,
+            depth_buffer: gpu::DEPTH,
+            persist_window: ask,
+            ..Default::default()
+        };
+        start::draw_with(&mut options, backends, software);
+        let app = |cc: &eframe::CreationContext| {
+            let (lang, shot, trace) = parts.take().ok_or("started twice")?;
+            Ok(Box::new(app::App::new(cc, samples, &files, lang, shot, trace)) as Box<dyn eframe::App>)
+        };
+        let Err(e) = eframe::run_native("Shaku", options, Box::new(app)) else { return };
+        // The first reason is the one that matters: the other ways are only there in case of it.
+        why.get_or_insert(e.to_string());
+        if parts.is_none() {
+            break;
         }
-        std::process::exit(1);
     }
+    let why = why.unwrap_or_default();
+    eprintln!("shaku: {why}");
+    if ask {
+        start::failed(&why, chosen.as_deref(), software, &args);
+    }
+    std::process::exit(1);
 }
 
 #[cfg(test)]

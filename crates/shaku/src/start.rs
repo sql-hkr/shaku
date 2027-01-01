@@ -6,15 +6,37 @@ use std::sync::Arc;
 /// Draws with the processor: the system's own means for a computer without a graphics card.
 pub const SOFTWARE: &str = "--software";
 
-/// Windows always has such a device and Ubuntu usually, macOS never.
-pub fn without_card(options: &mut eframe::NativeOptions) {
+/// What to draw with and the samples of a pixel, in the order to try them.
+pub fn ways(software: bool) -> Vec<(wgpu::Backends, u16)> {
+    // What `WGPU_BACKEND` says may be the reason why the first start failed.
+    let chosen = wgpu::Backends::from_env().filter(|_| !software);
+    split(chosen.unwrap_or(wgpu::Backends::PRIMARY | wgpu::Backends::GL))
+}
+
+/// OpenGL comes last and without anti-aliasing: together with the depth buffer of egui the window would stay black,
+/// as wgpu-hal 30.0.2 creates a depth texture of several samples that OpenGL refuses.
+fn split(all: wgpu::Backends) -> Vec<(wgpu::Backends, u16)> {
+    let (gl, others) = (all & wgpu::Backends::GL, all - wgpu::Backends::GL);
+    let mut v = vec![];
+    if !others.is_empty() || gl.is_empty() {
+        v.push((others, crate::SAMPLES));
+    }
+    if !gl.is_empty() {
+        v.push((gl, 1));
+    }
+    v
+}
+
+/// Windows always has a device that draws with the processor and Ubuntu usually, macOS never.
+pub fn draw_with(options: &mut eframe::NativeOptions, backends: wgpu::Backends, software: bool) {
     if let WgpuSetup::CreateNew(s) = &mut options.wgpu_options.wgpu_setup {
-        // What `WGPU_BACKEND` says may be the reason why the first start failed.
-        s.instance_descriptor.backends = wgpu::Backends::PRIMARY | wgpu::Backends::GL;
-        s.native_adapter_selector = Some(Arc::new(|all, surface| {
-            let fits = |a: &&wgpu::Adapter| a.get_info().device_type == wgpu::DeviceType::Cpu && surface.is_none_or(|s| a.is_surface_supported(s));
-            all.iter().find(fits).cloned().ok_or_else(|| "this computer cannot draw without a graphics card".into())
-        }));
+        s.instance_descriptor.backends = backends;
+        if software {
+            s.native_adapter_selector = Some(Arc::new(|all, surface| {
+                let fits = |a: &&wgpu::Adapter| a.get_info().device_type == wgpu::DeviceType::Cpu && surface.is_none_or(|s| a.is_surface_supported(s));
+                all.iter().find(fits).cloned().ok_or_else(|| "this computer cannot draw without a graphics card".into())
+            }));
+        }
     }
 }
 
@@ -52,4 +74,19 @@ fn keep(why: &str, software: bool) -> Option<std::path::PathBuf> {
     let text = format!("Shaku {} on {} {}{how}\n{why}\n", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH);
     std::fs::write(&p, text).ok()?;
     Some(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opengl_is_the_last_way_and_has_one_sample() {
+        let (gl, vulkan) = (wgpu::Backends::GL, wgpu::Backends::VULKAN);
+        assert_eq!(split(vulkan | gl), [(vulkan, 4), (gl, 1)]);
+        assert_eq!(split(gl), [(gl, 1)]);
+        assert_eq!(split(vulkan), [(vulkan, 4)]);
+        // Nothing to draw with has to fail once, for the message.
+        assert_eq!(split(wgpu::Backends::empty()).len(), 1);
+    }
 }

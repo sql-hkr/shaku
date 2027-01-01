@@ -140,15 +140,23 @@ jobs:
         run: |
           set -x # The last line tells which one failed.
           sudo apt-get update
-          sudo apt-get install -y ./target/shaku-*.deb xvfb mesa-vulkan-drivers desktop-file-utils
+          sudo apt-get install -y ./target/shaku-*.deb xvfb desktop-file-utils
           [ "$(shaku --version)" = "shaku ${{ needs.version.outputs.version }}" ]
           shaku run examples/motor-starter.txt -o "$RUNNER_TEMP/try.pdf"
           [ -s "$RUNNER_TEMP/try.pdf" ]
           [ -s /usr/share/doc/shaku/licenses.txt ]
           desktop-file-validate /usr/share/applications/shaku.desktop
           # The window too, as what it opens while running is not seen in the program.
-          timeout 120 xvfb-run -a shaku --shot "$RUNNER_TEMP/window.png" drawings/pump-room.shaku
-          [ -s "$RUNNER_TEMP/window.png" ]
+          timeout 120 xvfb-run -a shaku --shot target/vulkan.png drawings/pump-room.shaku
+          # There is no Metal here, so this is what a computer without Vulkan does: fail once, then take OpenGL.
+          WGPU_BACKEND=metal,gl timeout 120 xvfb-run -a shaku --shot target/opengl.png drawings/pump-room.shaku
+          # A window that stays black makes a picture of about 7 kB.
+          for f in vulkan opengl; do [ "$(stat -c %s target/$f.png)" -gt 40000 ]; done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ubuntu-window
+          path: target/*.png
       - uses: actions/upload-artifact@v7
         with:
           name: ubuntu
