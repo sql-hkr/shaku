@@ -460,7 +460,7 @@ What an AI pays for is the text it reads, the text it writes and the number of r
   Values are put in as text just before a line runs, so the commands know nothing about them. Coordinates of objects drawn by the line before can be used in calculations.
   With ordinary lines, everything before a mistake stays. A loop is taken back as a whole, from the outermost one, because an AI could not tell where to go on in a half-drawn loop.
   One script may take up to 20,000 steps.
-- **Checks (`check` in shaku-engine, also the command `CHECK`)**: loose ends of wires and pins, contacts without a coil, coils and tags used twice, symbols on top of each other (except furniture and drawing marks), overlapping text, double lines,
+- **Checks (`check` in shaku-engine, also the command `CHECK`)**: loose ends of wires and pins, contacts without a coil, coils and tags of devices used twice, symbols on top of each other (except furniture and drawing marks), overlapping text, double lines,
   line ends that just miss each other, text that is too small, and anything outside the frame, the title block or the sheet. Each has its place, the object numbers and, where known, how to mend it.
   Gaps of less than a thousandth of a millimetre on paper are rounding and not told, and all lines through one text are one problem.
   Otherwise the real mistakes drown: this halved what is told about the drawings that come with Jw_cad.

@@ -300,7 +300,8 @@ fn circuit(doc: &Document, out: &mut Vec<Problem>) {
         if !tag(i).is_empty() {
             match s.role {
                 Role::Coil => coils.entry(tag(i)).or_default().push(*id),
-                Role::Other => plain.entry(tag(i)).or_default().push(*id),
+                // The marks at both ends of a section or a grid line share their name, as do rooms and doors of one kind.
+                Role::Other if s.category.on_lines() => plain.entry(tag(i)).or_default().push(*id),
                 _ => {}
             }
         }

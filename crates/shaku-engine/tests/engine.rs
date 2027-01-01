@@ -1342,6 +1342,11 @@ fn problems_know_their_place() {
 #[test]
 fn check_as_a_command() {
     assert!(said(&run("LINE 0,0 50,0\nCHECK"), "No problems found"));
+    // Two lamps need two names. The ends of a section or a grid line, and equal doors, share one.
+    assert!(said(&run("SYMBOL SEQ_GL T GL1 0,0\nSYMBOL SEQ_GL T GL1 0,50\nCHECK"), "2 devices are called GL1"));
+    for s in ["ME_CUT", "ME_RUN", "AR_SECTION", "AR_GRID", "AR_OPENING"] {
+        assert!(said(&run(&format!("SYMBOL {s} T A 50,50\nSYMBOL {s} T A 50,100\nCHECK")), "No problems found"), "{s}");
+    }
     assert!(said(&run("LINE 0,0 50,0\nLINE 0,0 50,0\nCHECK"), "Drawn twice in the same place: #2"));
 }
 
