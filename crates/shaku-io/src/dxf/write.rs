@@ -67,7 +67,7 @@ struct Ctx<'a> {
     out: Out,
     /// Anonymous blocks holding the picture of each dimension.
     dims: Vec<(String, u64, Entity)>,
-    layer_names: BTreeMap<LayerId, String>,
+    names: Names,
     /// Known early only if there are layouts, whose viewports refer to layers.
     layer_handles: BTreeMap<LayerId, u64>,
     /// Entities of a layout say so.
@@ -79,15 +79,8 @@ struct Ctx<'a> {
 pub fn write(doc: &Document) -> Vec<u8> {
     let at = doc.space();
     let doc = &doc.view(shaku_core::MODEL);
-    let mut layer_names: BTreeMap<LayerId, String> = BTreeMap::new();
-    for (id, l) in &doc.tables().layers {
-        let mut n = clean_name(&l.name);
-        while layer_names.values().any(|x| x.eq_ignore_ascii_case(&n)) {
-            n.push('_');
-        }
-        layer_names.insert(*id, n);
-    }
-    let mut c = Ctx { doc, out: Out { s: String::new(), handle: FIRST_FREE }, dims: vec![], layer_names, layer_handles: BTreeMap::new(), paper: false, groups: BTreeMap::new() };
+    let names = Names::of(doc, false);
+    let mut c = Ctx { doc, out: Out { s: String::new(), handle: FIRST_FREE }, dims: vec![], names, layer_handles: BTreeMap::new(), paper: false, groups: BTreeMap::new() };
     // Entities first: they decide which anonymous blocks exist.
     for (_, e) in doc.iter() {
         c.entity(e, MODEL);
@@ -107,11 +100,7 @@ pub fn write(doc: &Document) -> Vec<u8> {
             rest += 1;
             (c.out.new_handle(), c.out.new_handle(), format!("*Paper_Space{}", rest - 1))
         };
-        let mut name = clean_name(&l.name);
-        while name.eq_ignore_ascii_case("Model") || sheets.iter().any(|s| s.name.to_lowercase() == name.to_lowercase()) {
-            name.push('_');
-        }
-        sheets.push(Sheet { space: l.id, name, paper: l.paper, rec, object, block, tab: i + 1 });
+        sheets.push(Sheet { space: l.id, name: c.names.layouts[i].clone(), paper: l.paper, rec, object, block, tab: i + 1 });
     }
     sheets.sort_by_key(|s| s.rec != PAPER);
     let mut bodies = vec![];
@@ -147,8 +136,9 @@ pub fn write(doc: &Document) -> Vec<u8> {
         t.blocks.iter().map(|(n, b)| (n.clone(), b.clone(), c.out.new_handle())).collect();
     c.out.s.clear();
     for (n, b, rec) in &user {
-        records.push((clean_name(n), *rec));
-        c.block(&clean_name(n), b.base, *rec, 0, |c| {
+        let name = c.names.block(n).to_string();
+        records.push((name.clone(), *rec));
+        c.block(&name, b.base, *rec, 0, |c| {
             for e in &b.entities {
                 c.entity(e, *rec);
             }
@@ -179,7 +169,7 @@ pub fn write(doc: &Document) -> Vec<u8> {
     let objects = std::mem::take(&mut c.out.s);
 
     let mut o = Out { s: String::with_capacity(entities.len() + blocks.len() + 20_000), handle: c.out.handle };
-    header(&mut o, doc, &c.layer_names, at != shaku_core::MODEL);
+    header(&mut o, doc, &c.names, at != shaku_core::MODEL);
     for (name, body) in [("CLASSES", WIPEOUT_CLASS), ("TABLES", &tables), ("BLOCKS", ""), ("ENTITIES", &entities), ("OBJECTS", &objects)] {
         o.g(0, "SECTION");
         o.g(2, name);
@@ -202,7 +192,7 @@ pub fn write(doc: &Document) -> Vec<u8> {
     o.s.replacen("@HANDSEED@", &seed, 1).into_bytes()
 }
 
-fn header(o: &mut Out, doc: &Document, layers: &BTreeMap<LayerId, String>, on_paper: bool) {
+fn header(o: &mut Out, doc: &Document, names: &Names, on_paper: bool) {
     let s = doc.settings();
     let e = doc.extents();
     let e = if e.is_empty() { BBox::new(Vec2::ZERO, vec2(1.0, 1.0)) } else { e };
@@ -222,7 +212,7 @@ fn header(o: &mut Out, doc: &Document, layers: &BTreeMap<LayerId, String>, on_pa
     v("$LTSCALE", &mut |o| o.f(40, s.ltscale * s.scale));
     v("$TEXTSIZE", &mut |o| o.f(40, s.text_height * s.scale));
     v("$DIMSCALE", &mut |o| o.f(40, s.scale));
-    v("$CLAYER", &mut |o| o.g(8, layers.get(&doc.tables().current_layer).map_or("0", |n| n)));
+    v("$CLAYER", &mut |o| o.g(8, names.layer(doc.tables().current_layer)));
     v("$INSUNITS", &mut |o| o.g(70, 4));
     v("$MEASUREMENT", &mut |o| o.g(70, 1));
     if on_paper {
@@ -327,7 +317,7 @@ impl Ctx<'_> {
             for l in lts {
                 c.record("LTYPE", "AcDbLinetypeTableRecord", None, own);
                 let o = &mut c.out;
-                o.g(2, clean_name(&l.name));
+                o.g(2, c.names.linetype(&l.name));
                 o.g(70, 0);
                 o.g(3, &l.description);
                 o.g(72, 65);
@@ -342,9 +332,8 @@ impl Ctx<'_> {
         self.table("LAYER", 0x2, t.layers.len(), |c, own| {
             for (id, l) in &t.layers {
                 c.record("LAYER", "AcDbLayerTableRecord", c.layer_handles.get(id).copied(), own);
-                let name = c.layer_names[id].clone();
                 let o = &mut c.out;
-                o.g(2, name);
+                o.g(2, c.names.layer(*id));
                 o.g(70, if l.locked { 4 } else { 0 });
                 let aci = match l.color {
                     Color::Aci(i) => i,
@@ -355,7 +344,7 @@ impl Ctx<'_> {
                 if let Color::True(r) = l.color {
                     o.g(420, (r.0 as u32) << 16 | (r.1 as u32) << 8 | r.2 as u32);
                 }
-                o.g(6, clean_name(&l.linetype));
+                o.g(6, c.names.linetype(&l.linetype));
                 o.g(290, l.plot as i32);
                 o.g(370, l.weight.map_or(-3, dxf_weight));
                 o.h(390, 0xF);
@@ -531,7 +520,6 @@ impl Ctx<'_> {
     }
 
     fn head(&mut self, kind: &str, p: &Props, owner: u64) -> u64 {
-        let layer = self.layer_names.get(&p.layer).cloned().unwrap_or_else(|| "0".into());
         let o = &mut self.out;
         let h = o.new_handle();
         if let Some(g) = p.group.filter(|_| !matches!(kind, "ATTRIB" | "ATTDEF" | "SEQEND")) {
@@ -544,11 +532,11 @@ impl Ctx<'_> {
         if self.paper {
             o.g(67, 1);
         }
-        o.g(8, layer);
+        o.g(8, self.names.layer(p.layer));
         match &p.linetype {
             LinetypeRef::ByLayer => {}
             LinetypeRef::ByBlock => o.g(6, "ByBlock"),
-            LinetypeRef::Named(n) => o.g(6, clean_name(n)),
+            LinetypeRef::Named(n) => o.g(6, self.names.linetype(n)),
         }
         match p.color {
             Color::ByLayer => {}
@@ -689,7 +677,7 @@ impl Ctx<'_> {
                 if !texts.is_empty() {
                     o.g(66, 1);
                 }
-                o.g(2, clean_name(&i.block));
+                o.g(2, self.names.block(&i.block));
                 o.p(10, i.pos);
                 o.f(41, i.sx);
                 o.f(42, i.sy);
@@ -857,7 +845,7 @@ impl Ctx<'_> {
             HatchFill::Solid | HatchFill::Mask => ("SOLID", 1),
             HatchFill::Pattern { name, .. } => (name.as_str(), 0),
         };
-        o.g(2, clean_name(name));
+        o.g(2, clean_name(name, false));
         o.g(70, solid);
         o.g(71, 0);
         o.g(91, h.loops.len());

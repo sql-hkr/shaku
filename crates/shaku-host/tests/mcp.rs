@@ -599,6 +599,21 @@ fn files_within_drawings() {
         t.ok("save", json!({"path": "part.shaku", "overwrite": true}));
     }
     assert!(std::fs::metadata(root.join("whole.shaku")).unwrap().len() < 100_000);
+    // One outside of the folder is not read, not even if the drawing says so, but the one beside it is.
+    let outside = root.parent().unwrap().join(format!("outside-{}", std::process::id()));
+    std::fs::create_dir_all(&outside).unwrap();
+    let mut d = shaku_host::files::open(&root.join("whole.shaku")).unwrap().0;
+    std::fs::copy(root.join("whole.shaku"), outside.join("part.shaku")).unwrap();
+    std::sync::Arc::make_mut(d.tables_mut().blocks.get_mut("part").unwrap()).source = Some(outside.join("part.shaku").display().to_string());
+    shaku_io::save(&d, &root.join("led.shaku"), shaku_io::Format::Shaku).unwrap();
+    assert!(!t.ok("open", json!({"path": "led.shaku"})).contains("not found"));
+    std::fs::rename(root.join("part.shaku"), root.join("other.shaku")).unwrap();
+    assert!(t.ok("open", json!({"path": "led.shaku"})).contains("not found"));
+    std::fs::rename(root.join("other.shaku"), root.join("part.shaku")).unwrap();
+    std::fs::remove_dir_all(&outside).unwrap();
+    for p in [r"\\server\share\x.shaku", "//server/share/x.shaku"] {
+        assert!(t.err("open", json!({"path": p})).contains("outside"), "{p}");
+    }
     // Without the file it stays as it was saved.
     std::fs::remove_file(root.join("part.shaku")).unwrap();
     let s = t.ok("open", json!({"path": "whole.shaku", "discard": true}));

@@ -1,7 +1,7 @@
 //! R12 DXF in Shift_JIS, the common denominator of Japanese CAD programs.
 use super::*;
 use shaku_core::entity::loop_points;
-use shaku_core::style::nearest_aci;
+use shaku_core::style::{CONTINUOUS, nearest_aci};
 use shaku_core::*;
 use std::f64::consts::TAU;
 use std::fmt::{Display, Write};
@@ -9,13 +9,14 @@ use std::fmt::{Display, Write};
 struct Out<'a> {
     s: String,
     doc: &'a Document,
+    names: Names,
 }
 
 pub fn write_r12(doc: &Document) -> Vec<u8> {
     let doc = &doc.view(MODEL);
     let t = doc.tables();
     let s = &t.settings;
-    let mut o = Out { s: String::new(), doc };
+    let mut o = Out { s: String::new(), doc, names: Names::of(doc, true) };
     let e = doc.extents();
     let e = if e.is_empty() { BBox::new(Vec2::ZERO, vec2(1.0, 1.0)) } else { e };
     o.g(0, "SECTION");
@@ -40,10 +41,11 @@ pub fn write_r12(doc: &Document) -> Vec<u8> {
 
     o.g(0, "SECTION");
     o.g(2, "TABLES");
-    o.table("LTYPE", t.linetypes.len());
-    for l in &t.linetypes {
+    let patterns: Vec<&Linetype> = t.linetypes.iter().filter(|l| !l.pattern.is_empty() || &*l.name == CONTINUOUS).collect();
+    o.table("LTYPE", patterns.len());
+    for l in patterns {
         o.g(0, "LTYPE");
-        o.g(2, name(&l.name));
+        o.g(2, o.names.linetype(&l.name).to_string());
         o.g(70, 0);
         o.g(3, &l.description);
         o.g(72, 65);
@@ -53,13 +55,13 @@ pub fn write_r12(doc: &Document) -> Vec<u8> {
     }
     o.g(0, "ENDTAB");
     o.table("LAYER", t.layers.len());
-    for l in t.layers.values() {
+    for (id, l) in &t.layers {
         o.g(0, "LAYER");
-        o.g(2, name(&l.name));
+        o.g(2, o.names.layer(*id).to_string());
         o.g(70, if l.locked { 4 } else { 0 });
         let c = aci(l.color).unwrap_or(7) as i32;
         o.g(62, if l.visible { c } else { -c });
-        o.g(6, name(&l.linetype));
+        o.g(6, o.names.linetype(&l.linetype).to_string());
     }
     o.g(0, "ENDTAB");
     o.table("STYLE", 1);
@@ -79,12 +81,13 @@ pub fn write_r12(doc: &Document) -> Vec<u8> {
     o.g(0, "SECTION");
     o.g(2, "BLOCKS");
     for (n, b) in &t.blocks {
+        let name = o.names.block(n).to_string();
         o.g(0, "BLOCK");
         o.g(8, "0");
-        o.g(2, name(n));
+        o.g(2, &name);
         o.g(70, 0);
         o.p(10, b.base);
-        o.g(3, name(n));
+        o.g(3, &name);
         b.entities.iter().for_each(|e| o.entity(e));
         o.g(0, "ENDBLK");
         o.g(8, "0");
@@ -110,10 +113,6 @@ pub fn write_r12(doc: &Document) -> Vec<u8> {
         }
     }
     out
-}
-
-fn name(s: &str) -> String {
-    clean_name(s).replace(' ', "_")
 }
 
 fn aci(c: Color) -> Option<u8> {
@@ -147,13 +146,13 @@ impl Out<'_> {
     }
 
     fn head(&mut self, kind: &str, p: &Props) {
-        let layer = name(&self.doc.tables().layer(p.layer).name);
+        let layer = self.names.layer(p.layer).to_string();
         self.g(0, kind);
         self.g(8, layer);
         match &p.linetype {
             LinetypeRef::ByLayer => {}
             LinetypeRef::ByBlock => self.g(6, "BYBLOCK"),
-            LinetypeRef::Named(n) => self.g(6, name(n)),
+            LinetypeRef::Named(n) => self.g(6, self.names.linetype(n).to_string()),
         }
         if let Some(c) = aci(p.color) {
             self.g(62, c);
@@ -239,7 +238,7 @@ impl Out<'_> {
             }
             Kind::Insert(i) => {
                 self.head("INSERT", p);
-                self.g(2, name(&i.block));
+                self.g(2, self.names.block(&i.block).to_string());
                 self.p(10, i.pos);
                 self.f(41, i.sx);
                 self.f(42, i.sy);

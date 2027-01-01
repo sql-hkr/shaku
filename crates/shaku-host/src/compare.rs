@@ -64,7 +64,7 @@ impl Compared {
     /// With a copy of `of`, which has what belongs to it beside it.
     pub fn open_of(doc: &Document, mine: Option<&Path>, p: &Path, of: &Path) -> Result<Compared, String> {
         let (mut other, _) = files::open_of(p, of).map_err(|e| m!("Cannot open {}: {}", p.display(), e).to_string())?;
-        files::refresh(&mut other, |s| files::source(s, Some(of)));
+        files::refresh(&mut other, of, None);
         let dxf = |p: &Path| Format::from_path(p) == Some(Format::Dxf);
         Ok(Compared::new(doc, other, of.file_name().unwrap_or_default().to_string_lossy().into_owned(), dxf(p) != mine.is_some_and(dxf)))
     }

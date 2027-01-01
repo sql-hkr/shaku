@@ -85,6 +85,8 @@ Dependencies go one way only, from top to bottom.
 - **Attached drawings** are blocks with a `source`. Their contents are saved too, so nothing is missing if the file is gone, and `files::refresh`
   replaces them when the drawing is opened. Blocks inside are named `drawing|block`, so they never mix with others of that name.
   Two drawings can have each other attached: contents go four levels deep and end there.
+  What a drawing says must not make the program talk to another computer, and on Windows looking for a file is enough to sign in on its server.
+  So `files::elsewhere` decides by the text of the path, before anything is looked for. Only the server the drawing itself is on is asked.
 - **Duplicates** (`overlap`, OVERKILL): only objects with the same properties are compared. The first one drawn stays and grows over the others.
 
 ### The model and the layouts (`layout`)
@@ -179,6 +181,8 @@ Dependencies go one way only, from top to bottom.
   and an attached drawing keeps its copy instead. It is no error, because some programs may leave `EOF` out.
 - DXF names picture files instead of holding them. Reading takes them from the folder of the drawing; writing leaves the frames and says so,
   as saving one file should not scatter others.
+- DXF does not allow every character in names, and case does not count there. Two names that would become one get a number (`dxf::Names`), since a
+  second block of the same name is lost when the file is read. The message gives their number and one of them.
 - Arc lengths are written to DXF as angular dimensions with their label as text, which every program shows, and are known again by that label.
 
 ### How DWG is read

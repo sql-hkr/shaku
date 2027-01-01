@@ -48,15 +48,16 @@ pub fn write(path: &Path, data: &[u8], versions: Option<&Versions>) -> Result<Op
 }
 
 /// Blocks that follow another drawing get what is in it now. Names those that were not found;
-/// they stay as they were. `find` says where a file is that may be read.
-pub fn refresh(doc: &mut Document, find: impl Fn(&str) -> Option<PathBuf>) -> Vec<String> {
+/// they stay as they were. `drawing` is the file they are used in, and nothing outside of `root` is read.
+pub fn refresh(doc: &mut Document, drawing: &Path, root: Option<&Path>) -> Vec<String> {
     let all: Vec<(Arc<str>, String)> = doc.tables().blocks.iter().filter_map(|(n, b)| Some((n.clone(), b.source.clone()?))).collect();
     let mut lost = vec![];
     for (name, source) in all {
         // Not `refresh` for these as well: two drawings may have each other attached.
         // What was kept is better than a file that is cut off.
-        let Some((mut other, _)) = find(&source).and_then(|p| shaku_io::load(&p).ok()).filter(|x| !x.1.skipped.contains_key(CUT_OFF)) else {
-            lost.push(source);
+        let file = places(&source, drawing).into_iter().filter(|p| p.is_file()).find(|p| root.is_none_or(|r| p.canonicalize().is_ok_and(|f| f.starts_with(r))));
+        let Some((mut other, _)) = file.and_then(|p| shaku_io::load(&p).ok()).filter(|x| !x.1.skipped.contains_key(CUT_OFF)) else {
+            lost.push(if elsewhere(&source, drawing) { m!("{} (on another server, not opened)", source).to_string() } else { source });
             continue;
         };
         shaku_symbols::restore(&mut other);
@@ -70,11 +71,31 @@ pub fn stamp(p: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
-/// Where the source of a block is: as written, or next to the drawing it is used in.
-pub fn source(path: &str, drawing: Option<&Path>) -> Option<PathBuf> {
-    let p = Path::new(path);
-    let beside = drawing.and_then(|d| d.parent()).map(|d| d.join(base_name(path)));
-    [Some(p.to_path_buf()), beside].into_iter().flatten().find(|p| p.is_file())
+/// Where the source of a block may be: as written, or next to the drawing it is used in.
+fn places(source: &str, drawing: &Path) -> Vec<PathBuf> {
+    let beside = drawing.parent().map(|d| d.join(base_name(source)));
+    (!elsewhere(source, drawing)).then(|| source.into()).into_iter().chain(beside).collect()
+}
+
+/// Does a path lead to another computer than `here`? Only looking whether such a file exists makes
+/// Windows sign in there, so what a drawing says must not decide it.
+pub fn elsewhere(path: &str, here: &Path) -> bool {
+    let Some(there) = server(path) else { return false };
+    let here = server(&here.to_string_lossy()).or_else(|| server(&std::path::absolute(here).ok()?.to_string_lossy()));
+    there.is_empty() || here != Some(there)
+}
+
+/// The computer in a path of Windows, `\\server\share\…`. Empty if it is a device or anything else that is no drive.
+fn server(path: &str) -> Option<String> {
+    let p = path.replace('/', "\\").to_lowercase();
+    let device = [r"\\?\", r"\\.\", r"\??\"].iter().find_map(|s| p.strip_prefix(s));
+    let rest = match device {
+        // Steps back could leave the drive, for the name of a server beside it.
+        Some(d) if d.as_bytes().get(1) == Some(&b':') && !d.split('\\').any(|x| !x.is_empty() && x.trim_end_matches(['.', ' ']).is_empty()) => return None,
+        Some(d) => d.strip_prefix(r"unc\").unwrap_or_default(),
+        None => p.strip_prefix(r"\\")?,
+    };
+    Some(rest.split('\\').next().unwrap_or_default().to_string())
 }
 
 /// Do what commands have asked for that takes a file, each as a step of its own. `find` turns
@@ -244,6 +265,9 @@ pub fn changes(doc: &Document, path: &Path, r12: bool) -> Vec<(bool, Msg)> {
     if n > 0 {
         out.push((false, m!("The font names of {} texts are not written to DXF.", n)));
     }
+    if let Some((renamed, (a, b))) = format.map(|f| shaku_io::changed_names(doc, f)).and_then(|v| Some((v.len(), v.into_iter().next()?))) {
+        out.push((false, m!("DXF does not allow {} of the names, or has them already. They were changed, such as {} to {}.", renamed, a, b)));
+    }
     let n = format.map_or(0, |f| shaku_io::lost_layouts(doc, f));
     if n > 0 {
         out.push((true, m!("The format has no layouts. Only the model was written, not the {} layouts.", n)));
@@ -264,4 +288,28 @@ pub fn csv(rows: &[Vec<String>]) -> String {
     };
     let lines: Vec<String> = rows.iter().map(|r| r.iter().map(cell).collect::<Vec<_>>().join(",")).collect();
     format!("\u{feff}{}\r\n", lines.join("\r\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_drawing_does_not_lead_to_other_computers() {
+        let local = Path::new("/home/a/plan.shaku");
+        // Each way Windows knows to write one.
+        for p in [r"\\evil\s\x.dxf", "//evil/s/x.dxf", r"/\evil\s\x.dxf", r"\\evil@80\s\x.dxf", r"\\?\UNC\evil\s\x.dxf", "//?/unc/evil/s/x.dxf", r"\\.\UNC\evil\s\x.dxf", r"\??\UNC\evil\s\x.dxf", r"\\?\GLOBALROOT\Device\Mup\evil\s\x.dxf", r"\\.\pipe\x.dxf", "//?/C:/../UNC/evil/s/x.dxf", r"\\\evil\s\x.dxf"] {
+            assert!(elsewhere(p, local), "{p}");
+            assert_eq!(places(p, local), [Path::new("/home/a/x.dxf")], "{p}");
+            assert!(elsewhere(p, Path::new(r"\\office\plans\plan.shaku")), "{p}");
+        }
+        for p in ["part.dxf", "/home/b/part.dxf", r"C:\parts\part.dxf", r"..\part.dxf", r"\parts\part.dxf", r"\\?\C:\parts\part.dxf", r"\\.\C:\parts\part.dxf"] {
+            assert!(!elsewhere(p, local), "{p}");
+            assert_eq!(places(p, local).len(), 2, "{p}");
+        }
+        // The server the drawing itself was opened from has been asked already.
+        for here in [r"\\Office\plans\plan.shaku", r"\\?\UNC\office\plans\plan.shaku"] {
+            assert!(!elsewhere(r"\\OFFICE\parts\part.dxf", Path::new(here)));
+        }
+    }
 }

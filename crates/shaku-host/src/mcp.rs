@@ -551,7 +551,7 @@ impl Server {
         let p = self.inside(p)?;
         let stamp = files::stamp(&p);
         let (mut doc, r) = files::open(&p).map_err(|e| format!("{}: {e}", self.show(&p)))?;
-        let lost = files::refresh(&mut doc, |s| files::source(s, Some(&p)).and_then(|f| f.canonicalize().ok()).filter(|f| f.starts_with(&self.root)));
+        let lost = files::refresh(&mut doc, &p, Some(&self.root));
         self.set(doc, Some(p));
         self.stamp = stamp;
         let mut s = say::summary(&self.session.doc);
@@ -625,7 +625,8 @@ impl Server {
 fn inside(root: &Path, s: &str) -> Result<PathBuf, String> {
     let outside = || format!("{s} is outside of {}", root.display());
     let p = Path::new(s);
-    if p.components().any(|c| c == Component::ParentDir) {
+    // Before anything is asked of the system, as that alone would reach another computer.
+    if files::elsewhere(s, root) || p.components().any(|c| c == Component::ParentDir) {
         return Err(outside());
     }
     let p = root.join(p);

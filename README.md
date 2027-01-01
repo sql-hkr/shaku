@@ -208,7 +208,7 @@ The commands are under the heading Edit.
 | Files | `WBLOCK`, `XATTACH`, `IMAGEATTACH` (PNG, JPEG, BMP) |
 | Measure and view | `MEASUREGEOM`, `MASSPROP`, `VIEW` |
 
-- An external reference is read again from its file whenever the drawing is opened. If the file is missing, what was there last is shown, and Shaku says so.
+- An external reference is read again from its file whenever the drawing is opened. If the file is missing or on another server than the drawing, what was there last is shown, and Shaku says so.
 - Images are kept in the drawing. The file they came from is not needed.
 - Attributes made with `ATTDEF` get their values with `TEXTEDIT` once the block is inserted.
 - JWW and DXF R12 get construction lines and rays as lines as long as the drawing, and no wipeouts. Shaku says so when it writes them.
