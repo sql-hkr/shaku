@@ -26,7 +26,26 @@ It reads and writes the JWW files of Jw_cad, the most widely used free CAD in Ja
 The picture shows one of the finished drawings in [`drawings/`](drawings): a pump station with its room, piping, control circuit and a shaft.
 Each comes with the script it was made from.
 
-## Running
+## Installing
+
+Take the file for your system from the newest of the [releases](https://github.com/sql-hkr/shaku/releases):
+
+| System | File | |
+|---|---|---|
+| macOS 11 or later, Apple silicon | `.dmg` | Open it and drag Shaku onto Applications |
+| Windows 10 or later, 64-bit | `.zip` | Unpack it and open Shaku in the folder |
+| Ubuntu 22.04 or later, 64-bit (x86) | `.deb` | Run `sudo apt install ./shaku-*.deb` in the folder of the file |
+
+Shaku is not signed yet, so macOS and Windows stop it the first time:
+
+- **macOS**: try to open it, then go to System Settings → Privacy & Security and choose Open Anyway
+- **Windows**: choose More info → Run anyway
+
+Once a day, the window asks GitHub whether there is a new version and says so in the status bar. It sends nothing about you or your
+drawings and downloads nothing. To turn it off, open Options.
+To change to a new version, quit Shaku and install it in the same way over the old one. Settings and drawings stay.
+
+## Building
 
 Needs Rust 1.96 or later.
 
@@ -47,9 +66,6 @@ To build a package for Ubuntu (`target/shaku-….deb`), on Ubuntu with Python 3,
 scripts/bundle-ubuntu.sh
 sudo apt install ./target/shaku-*.deb
 ```
-
-Once a day, the window asks GitHub whether there is a new version and says so in the status bar. It sends nothing about you or your
-drawings and downloads nothing. To turn it off, open Options.
 
 ## Formats
 
