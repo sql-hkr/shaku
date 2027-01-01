@@ -300,6 +300,9 @@ A pull request that raises the version starts a release: `version` in `Cargo.tom
 - That person opens the packages first. No test sees whether the window opens on a computer of somebody else.
 - Published files are never replaced, as Homebrew and others keep their checksums. A mistake gets a new version.
 - The program for Windows contains the C library, so it is a single file that starts on a new Windows.
+- Linux gets one kind of package, `.deb`, as each further kind has to be built and tried for each version. It is built on the oldest Ubuntu that GitHub
+  has, because a program does not start with a C library older than the one it was built with. `scripts/bundle-ubuntu.sh` needs nothing but what Ubuntu
+  has itself. The libraries for the window are opened while running, so no tool finds them: they are listed there by hand, and the release opens the window.
 
 ### The clean screen
 

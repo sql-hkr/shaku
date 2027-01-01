@@ -5,7 +5,7 @@
 A light and fast 2D CAD program written in Rust, with a command line and an MCP server through which AI can draw.
 It reads and writes the JWW files of Jw_cad, the most widely used free CAD in Japan. The interface is in English and Japanese.
 
-> Shaku is at an early stage. It is tested on macOS. It is written to run on Windows and Linux too, but has not been tried there yet.
+> Shaku is at an early stage. It is mostly used on macOS. On Windows 11 and Ubuntu 24.04 it has been tried only briefly.
 > Keep a copy of drawings that matter before you open them.
 
 ![The window of Shaku with the plan and section of a pump room](docs/window.png)
@@ -39,6 +39,13 @@ To build an app for macOS (`target/Shaku.app`), which also needs Python 3:
 
 ```bash
 scripts/bundle-macos.sh
+```
+
+To build a package for Ubuntu (`target/shaku-….deb`), on Ubuntu with Python 3, and install it:
+
+```bash
+scripts/bundle-ubuntu.sh
+sudo apt install ./target/shaku-*.deb
 ```
 
 ## Formats

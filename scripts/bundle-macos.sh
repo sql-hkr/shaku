@@ -1,8 +1,17 @@
 #!/bin/sh
-# Build Shaku.app into target/. Usage: scripts/bundle-macos.sh [--debug]
+# Build Shaku.app into target/, and with --dmg the disk image that people download.
+# Usage: scripts/bundle-macos.sh [--debug] [--dmg]
 set -eu
 cd "$(dirname "$0")/.."
-if [ "${1:-}" = "--debug" ]; then
+debug= dmg=
+for a; do
+    case $a in
+        --debug) debug=1 ;;
+        --dmg) dmg=1 ;;
+        *) echo "unknown: $a" >&2; exit 2 ;;
+    esac
+done
+if [ "$debug" ]; then
     cargo build -p shaku
     bin=target/debug/shaku
 else
@@ -38,3 +47,20 @@ PLIST
 codesign --force --sign - "$app" 2>/dev/null || true
 touch "$app" # or the Finder goes on showing the icon it had before
 echo "$app"
+if [ "$dmg" ]; then
+    image=target/shaku-$version-macos-$(lipo -archs "$app/Contents/MacOS/shaku").dmg
+    root=target/dmg
+    rm -rf "$root"
+    mkdir "$root"
+    ditto "$app" "$root/Shaku.app"
+    # To drag the app onto.
+    ln -s /Applications "$root/Applications"
+    # Now and then macOS still holds the disk it has just filled, and says "Resource busy".
+    for wait in 5 15 0; do
+        hdiutil create -quiet -ov -volname Shaku -fs HFS+ -format ULMO -srcfolder "$root" "$image" && break
+        [ $wait != 0 ] || exit 1
+        sleep $wait
+    done
+    rm -rf "$root"
+    echo "$image"
+fi

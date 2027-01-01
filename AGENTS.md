@@ -44,7 +44,7 @@ cargo test -p shaku-engine                             # one crate while working
 cargo test --workspace --no-fail-fast                  # everything, before saying it is done
 CARGO_TARGET_DIR=target/clippy cargo clippy --workspace --all-targets   # must stay without warnings
 cargo run --release -p shaku-host --example speed      # how long opening, picking, PDF … take with 100,000 objects
-scripts/bundle-macos.sh                                # target/Shaku.app
+scripts/bundle-macos.sh                                # target/Shaku.app; on Ubuntu scripts/bundle-ubuntu.sh makes a .deb
 ```
 
 - Clippy has its own target folder so that it can run at the same time as the tests.
