@@ -36,6 +36,13 @@ Take the file for your system from the newest of the [releases](https://github.c
 | Windows 10 or later, 64-bit | `.zip` | Unpack it and open Shaku in the folder |
 | Ubuntu 22.04 or later, 64-bit (x86) | `.deb` | Run `sudo apt install ./shaku-*.deb` in the folder of the file |
 
+On macOS, [Homebrew](https://brew.sh) can install it instead, together with the command `shaku`. New versions then come with
+`brew upgrade --cask shaku`.
+
+```bash
+brew install --cask sql-hkr/tap/shaku
+```
+
 Shaku is not signed yet, so macOS and Windows stop it the first time:
 
 - **macOS**: try to open it, then go to System Settings → Privacy & Security and choose Open Anyway
