@@ -4,6 +4,7 @@ use crate::places::Source;
 use eframe::egui;
 use shaku_core::{Curve, Document, Entity, Id, Kind, MODEL, Vec2};
 use shaku_engine::{Line, Session, m};
+use shaku_host::files::stamp;
 use shaku_host::live::{Ask, Change, News, Watcher, ask, folder, select};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -140,6 +141,9 @@ impl Tab {
     fn follow(&mut self, dir: PathBuf, doc: Document, news: News) {
         let old = self.live.take();
         let was = old.as_ref().map(|f| f.came.space());
+        if news.saved || old.as_ref().is_none_or(|f| f.path != news.path) {
+            self.stamp = news.path.as_deref().and_then(stamp);
+        }
         let asked = old.filter(|f| f.opened == news.opened).map(|f| f.asked);
         // Lines of objects that are gone now.
         let gone = news.was.iter().filter(|w| doc.lookup(w.id).is_none()).filter_map(|w| w.before.as_ref().filter(|e| doc.is_visible(w.id, e)));

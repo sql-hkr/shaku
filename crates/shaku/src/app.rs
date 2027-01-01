@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use shaku_core::snap::SnapModes;
 use shaku_core::*;
 use shaku_engine::{Line, Request, Session, find, i18n, input, m};
+use shaku_host::files::stamp;
 use shaku_host::recovery::{Found, Meta, Recovery};
 use shaku_host::{files, updates};
 use shaku_host::versions::{self, Version, Versions};
@@ -111,7 +112,7 @@ pub struct Tab {
     /// The file is an R12 DXF and stays one.
     pub r12: bool,
     saved: u64,
-    stamp: Option<SystemTime>,
+    pub stamp: Option<SystemTime>,
     /// Number in the name of a drawing without a file.
     number: usize,
     /// A file the user agreed to replace.
@@ -249,10 +250,6 @@ pub fn title(path: Option<&Path>, number: usize) -> String {
 /// Extensions of drawings, for file dialogs that tell large letters from small ones.
 fn readable() -> Vec<&'static str> {
     files::READABLE.into_iter().chain(["JWW", "DXF", "DWG"]).collect()
-}
-
-fn stamp(p: &Path) -> Option<SystemTime> {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
 fn now() -> u64 {

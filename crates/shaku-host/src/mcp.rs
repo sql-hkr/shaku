@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// Steps that people have asked for in the window.
 const TAKEBACK: &str = "TAKEBACK";
@@ -54,6 +54,8 @@ pub struct Server {
     path: Option<PathBuf>,
     /// The file was written here, so nothing of anybody else is in it.
     ours: bool,
+    /// When that file was written, as far as this server knows.
+    stamp: Option<SystemTime>,
     root: PathBuf,
     /// Revision last saved or opened.
     saved: u64,
@@ -100,7 +102,7 @@ impl Server {
     pub fn new(root: &Path) -> std::io::Result<Server> {
         let session = Session::new(Document::new());
         let saved = session.doc.revision();
-        Ok(Server { session, path: None, ours: false, root: root.canonicalize()?, saved, changed: vec![], log: vec![], step: 0, opened: 0, untold: None, known: vec![], feed: None, opener: None, pointed: vec![], who: String::new(), versions: None })
+        Ok(Server { session, path: None, ours: false, stamp: None, root: root.canonicalize()?, saved, changed: vec![], log: vec![], step: 0, opened: 0, untold: None, known: vec![], feed: None, opener: None, pointed: vec![], who: String::new(), versions: None })
     }
 
     /// Let windows show what is drawn.
@@ -216,6 +218,7 @@ impl Server {
     fn set(&mut self, doc: Document, path: Option<PathBuf>) {
         self.session = Session::new(doc);
         self.saved = self.session.doc.revision();
+        self.stamp = path.as_deref().and_then(files::stamp);
         self.path = path;
         self.ours = false;
         self.changed.clear();
@@ -261,7 +264,7 @@ impl Server {
     /// What people have taken back or brought back since the last call.
     fn taken_back(&mut self) -> Option<String> {
         let (before, d) = (self.untold.take()?, &self.session.doc);
-        let file = if self.ours { " The file still has them until you save." } else { "" };
+        let file = if self.ours && !self.written_since() { " The file still has them until you save." } else { "" };
         (!was(&before, d).is_empty()).then(|| format!("The user has taken back changes of yours in the window; leave it at that. {}{file}", say::changes(&before, d)))
     }
 
@@ -546,9 +549,11 @@ impl Server {
             return Ok(text("New empty drawing, 1:1 on A3."));
         };
         let p = self.inside(p)?;
+        let stamp = files::stamp(&p);
         let (mut doc, r) = files::open(&p).map_err(|e| format!("{}: {e}", self.show(&p)))?;
         let lost = files::refresh(&mut doc, |s| files::source(s, Some(&p)).and_then(|f| f.canonicalize().ok()).filter(|f| f.starts_with(&self.root)));
         self.set(doc, Some(p));
+        self.stamp = stamp;
         let mut s = say::summary(&self.session.doc);
         if !r.is_clean() {
             s += &format!("\nNot carried over: {}", files::skipped(&r));
@@ -569,6 +574,11 @@ impl Server {
         };
         // All or none, as far as that can be known.
         for p in &paths {
+            if self.path.as_ref() == Some(p) && self.written_since() {
+                // Said once. Whoever asks again knows what is replaced.
+                (self.stamp, self.ours) = (files::stamp(p), false);
+                return Err(format!("{} has been saved by somebody else since. To replace it, save again with overwrite: true.", self.show(p)));
+            }
             if p.exists() && a["overwrite"] != json!(true) && !(self.ours && self.path.as_ref() == Some(p)) {
                 return Err(format!("{} exists. Pass overwrite: true to replace it.", self.show(p)));
             }
@@ -585,6 +595,7 @@ impl Server {
             out.extend(files::changes(&self.session.doc, &p, r12).iter().map(|(_, m)| m.to_string()));
             if shaku_io::Format::from_path(&p).is_some() {
                 self.saved = self.session.doc.revision();
+                self.stamp = files::stamp(&p);
                 self.path = Some(p);
                 self.ours = true;
             }
@@ -595,6 +606,11 @@ impl Server {
             out.push(format!("The drawing still has {}, see check.", count(left, "problem")));
         }
         Ok(text(out.join("\n")))
+    }
+
+    /// Has somebody else written the file of this drawing? One that is gone is nobody's work.
+    fn written_since(&self) -> bool {
+        self.path.as_deref().and_then(files::stamp).is_some_and(|t| self.stamp != Some(t))
     }
 
     fn inside(&self, s: &str) -> Result<PathBuf, String> {

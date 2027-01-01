@@ -65,6 +65,11 @@ pub fn refresh(doc: &mut Document, find: impl Fn(&str) -> Option<PathBuf>) -> Ve
     lost
 }
 
+/// When a file was written, to see whether somebody else has done it since.
+pub fn stamp(p: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
 /// Where the source of a block is: as written, or next to the drawing it is used in.
 pub fn source(path: &str, drawing: Option<&Path>) -> Option<PathBuf> {
     let p = Path::new(path);
