@@ -124,25 +124,54 @@ fn real_files() {
 }
 
 #[test]
-fn characters_without_a_code_are_named() {
-    use shaku_io::lost_characters;
+fn characters_outside_shift_jis_are_kept() {
+    use shaku_io::new_characters;
+    let version = |d: &Document| u32::from_le_bytes(save_bytes(d, Format::Jww).unwrap()[8..12].try_into().unwrap());
     let mut d = Document::new();
-    d.add(Kind::Text(Text::new(Vec2::ZERO, 3.0, "①髙﨑 平面図 φ50 ±0.1 m² ～ −")));
-    let usual = lost_characters(&d, Format::Jww);
+    d.add(Kind::Text(Text::new(Vec2::ZERO, 3.0, "①髙﨑 平面図 φ50 ±0.1")));
+    // Every Jw_cad since 2007 can read it.
+    assert_eq!((new_characters(&d, Format::Jww), version(&d)), (String::new(), 600));
     d.add(Kind::Text(Text::new(Vec2::ZERO, 3.0, "café 😀 é")));
-    d.tables_mut().add_layer(Layer::new("한"));
-    let all = lost_characters(&d, Format::Jww);
-    assert!(all.starts_with(&usual) || all.contains('한'));
-    let mut more: Vec<char> = all.chars().filter(|c| !usual.contains(*c)).collect();
-    more.sort();
-    assert_eq!(more, ['é', '한', '😀']);
-    println!("usual: {usual:?}");
-    // The other formats hold everything.
-    for f in [Format::Shaku, Format::Dxf, Format::DxfR12] {
-        assert_eq!(lost_characters(&d, f), "");
-        let (r, _) = load_bytes(&save_bytes(&d, f).unwrap(), None).unwrap();
-        assert!(r.iter().any(|(_, e)| matches!(&e.kind, Kind::Text(t) if t.content == "café 😀 é")), "{f:?}");
+    let l = d.tables_mut().add_layer(Layer::new("0-3 한"));
+    d.tables_mut().current_layer = l;
+    d.add(Kind::Line { a: Vec2::ZERO, b: vec2(1., 1.) });
+    let mut new: Vec<char> = new_characters(&d, Format::Jww).chars().collect();
+    new.sort();
+    assert_eq!((new, version(&d)), (vec!['é', '한', '😀'], 700));
+    for f in [Format::Jww, Format::Shaku, Format::Dxf, Format::DxfR12] {
+        let (r, report) = load_bytes(&save_bytes(&d, f).unwrap(), None).unwrap();
+        assert!(report.is_clean());
+        for s in ["①髙﨑 平面図 φ50 ±0.1", "café 😀 é"] {
+            assert!(r.iter().any(|(_, e)| matches!(&e.kind, Kind::Text(t) if t.content == s)), "{f:?} {s}");
+        }
+        assert!(r.tables().layers.values().any(|l| l.name.ends_with('한')), "{f:?}");
+        if f != Format::Jww {
+            assert_eq!(new_characters(&d, f), "");
+        }
     }
+    // With pictures behind the drawing as well.
+    let mut d = with_pictures();
+    d.add(Kind::Text(Text::new(Vec2::ZERO, 3.0, "é")));
+    let (r, report) = load_bytes(&save_bytes(&d, Format::Jww).unwrap(), None).unwrap();
+    assert!(report.is_clean());
+    assert_eq!(r.tables().pictures, d.tables().pictures);
+}
+
+#[test]
+fn dots_of_dimensions_are_points() {
+    let dim = |arrow| {
+        let mut d = Document::new();
+        d.tables_mut().settings.scale = 100.0;
+        let style = DimStyle { arrow, ..d.settings().dim_style() };
+        d.add(Kind::Dimension(Box::new(Dimension::new(DimKind::Linear { a: vec2(1000., 0.), b: vec2(4200., 0.), at: vec2(0., -800.), angle: 0.0 }, style))));
+        load_bytes(&save_bytes(&d, Format::Jww).unwrap(), None).unwrap().0
+    };
+    let d = dim(Arrow::Dot);
+    assert_eq!(counts(&d), [("line", 3), ("point", 2), ("text", 1)].into());
+    let ends: Vec<Vec2> = d.iter().filter_map(|(_, e)| if let Kind::Point { p } = e.kind { Some(p) } else { None }).collect();
+    let middle = vec2(21000., 14850.);
+    assert!(ends[0].near(vec2(1000., -800.) - middle, 1e-6) && ends[1].near(vec2(4200., -800.) - middle, 1e-6), "{ends:?}");
+    assert_eq!(counts(&dim(Arrow::Filled)), [("line", 3), ("hatch", 2), ("text", 1)].into());
 }
 
 /// A drawing with two pictures, the way Jw_cad describes them.

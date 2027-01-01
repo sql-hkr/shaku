@@ -159,13 +159,8 @@ pub fn encode(doc: &Document, path: &Path, r12: bool, look: Look) -> Result<Vec<
     }
 }
 
-/// Characters that cannot be written to `path`, each once.
-pub fn lost(doc: &Document, path: &Path) -> String {
-    Format::from_path(path).map(|f| shaku_io::lost_characters(doc, f)).unwrap_or_default()
-}
-
 /// At most 20 characters of `s` with spaces between, so that a message stays readable.
-pub fn spaced(s: &str) -> String {
+fn spaced(s: &str) -> String {
     let mut v: Vec<String> = s.chars().take(20).map(String::from).collect();
     if s.chars().nth(20).is_some() {
         v.push("…".into());
@@ -215,6 +210,10 @@ pub fn changes(doc: &Document, path: &Path, r12: bool) -> Vec<(bool, Msg)> {
             }
             if !doc.used_pictures().is_empty() {
                 out.push((false, m!("Written as JWW Ver. 7.00, since the drawing holds picture files. Older versions of Jw_cad cannot open it.")));
+            }
+            let c = shaku_io::new_characters(doc, Format::Jww);
+            if !c.is_empty() {
+                out.push((false, m!("Written the way Jw_cad 10 does, to keep these characters: {}. Older versions may not open it or not show them.", spaced(&c))));
             }
         }
         Some(Format::Dxf) => {

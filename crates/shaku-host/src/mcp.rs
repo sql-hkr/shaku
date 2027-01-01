@@ -503,10 +503,6 @@ impl Server {
             out.push(format!("Wrote {} ({} bytes).", self.show(&p), bytes.len()));
             out.extend(warning.map(|m| m.to_string()));
             out.extend(files::changes(&self.session.doc, &p, r12).iter().map(|(_, m)| m.to_string()));
-            let lost = files::lost(&self.session.doc, &p);
-            if !lost.is_empty() {
-                out.push(format!("Warning: JWW has no code for these characters, so they were written as 〓: {}", files::spaced(&lost)));
-            }
             if shaku_io::Format::from_path(&p).is_some() {
                 self.saved = self.session.doc.revision();
                 self.path = Some(p);

@@ -1,6 +1,5 @@
 use super::archive::Writer;
 use super::*;
-use crate::Error;
 use shaku_core::document::JwLook;
 use shaku_core::entity::loop_points;
 use shaku_core::style::aci_rgb;
@@ -11,8 +10,8 @@ use std::sync::Arc;
 
 /// Version 6.00: read by every Jw_cad since 2007.
 const VERSION: u32 = 600;
-/// The first one that carries picture files.
-const PICTURES: u32 = 700;
+/// The first one that carries picture files. Jw_cad 10 writes Unicode in it.
+const NEW: u32 = 700;
 
 struct Ctx<'a> {
     version: u32,
@@ -55,8 +54,14 @@ fn colorref(c: Rgb) -> u32 {
     c.0 as u32 | (c.1 as u32) << 8 | (c.2 as u32) << 16
 }
 
-/// The file, and the characters it cannot hold.
-pub fn write(doc: &Document) -> Result<(Vec<u8>, String), Error> {
+/// The file, and the characters for which it had to be in Unicode.
+pub fn write(doc: &Document) -> (Vec<u8>, String) {
+    let w = file(doc, false);
+    let w = if w.beyond.is_empty() { w } else { file(doc, true) };
+    (w.out, w.beyond)
+}
+
+fn file(doc: &Document, wide: bool) -> Writer {
     let doc = &doc.view(MODEL);
     let t = doc.tables();
     let mut slots = BTreeMap::new();
@@ -84,10 +89,10 @@ pub fn write(doc: &Document) -> Result<(Vec<u8>, String), Error> {
     }
     let blocks = t.blocks.keys().enumerate().map(|(i, n)| (n.clone(), i as u32 + 1)).collect();
     let pictures = doc.used_pictures();
-    let version = if pictures.is_empty() { VERSION } else { PICTURES };
+    let version = if pictures.is_empty() && !wide { VERSION } else { NEW };
     let ctx = Ctx { version, doc, slots, scales, blocks };
 
-    let mut w = Writer::new();
+    let mut w = Writer::new(wide);
     ctx.header(&mut w, &names);
     // Jw_cad has its origin in the middle of the sheet.
     let middle = t.settings.sheet().center();
@@ -115,7 +120,7 @@ pub fn write(doc: &Document) -> Result<(Vec<u8>, String), Error> {
             .collect();
         ctx.list(&mut w, &items);
     }
-    if version == PICTURES {
+    if version == NEW {
         match &pictures.rest {
             Some(b) => w.out.extend(&b.0),
             None => {
@@ -131,7 +136,7 @@ pub fn write(doc: &Document) -> Result<(Vec<u8>, String), Error> {
             }
         }
     }
-    Ok((w.out, w.lost))
+    w
 }
 
 fn base(w: &mut Writer, style: u8, color: u16, width: u16, slot: (usize, usize)) {
@@ -399,7 +404,11 @@ impl Ctx<'_> {
             Kind::Dimension(d) => {
                 // Lines, arrow heads and text. Jw_cad's own dimension record is
                 // not written because its SXF fields could not be verified.
-                for kind in d.parts() {
+                for mut kind in d.parts() {
+                    // Jw_cad marks the ends with points, and a dot would become a pile of strips.
+                    if let (Kind::Hatch(_), Arrow::Dot) = (&kind, d.style.arrow) {
+                        kind = Kind::Point { p: kind.bbox().center() };
+                    }
                     out.extend(self.items(&Entity { props: e.props.clone(), kind }, unit));
                 }
             }

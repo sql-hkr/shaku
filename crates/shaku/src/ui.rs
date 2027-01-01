@@ -15,7 +15,6 @@ use shaku_core::*;
 use shaku_engine::i18n::{self, japanese, tr};
 use shaku_engine::fields::{self, Field};
 use shaku_engine::{Command, Line, Value, Want, cmd, find, input, m, search};
-use shaku_host::files;
 use shaku_host::recovery::Found;
 use shaku_host::versions::{self, Version};
 use shaku_io::Format;
@@ -63,8 +62,6 @@ pub enum Dialog {
     /// The file changed on disk since it was read.
     Overwrite,
     Print,
-    /// JWW has no code for some characters.
-    Lossy { path: PathBuf, r12: bool, lost: String },
     /// Drawings of a program that ended without saving them.
     Recover(Vec<Found>),
     /// A drawing, and what was in its file before it was saved over.
@@ -1886,22 +1883,6 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
                 }
                 Some(_) => None,
                 None => Some(Dialog::Overwrite),
-            }
-        }
-        Dialog::Lossy { path, r12, lost } => {
-            let s = m!("JWW has no code for these characters. They would become 〓 in the file: {}", files::spaced(&lost)).to_string();
-            match ask(t!("Some characters would be lost"), s, &[t!("Cancel"), t!("Save anyway"), t!("Save as a .shaku file")]) {
-                Some(1) => {
-                    app.tab().lossy.push_str(&lost);
-                    app.write(&path, r12);
-                    app.dialog.take()
-                }
-                Some(2) => {
-                    app.save_as(Format::Shaku);
-                    app.dialog.take()
-                }
-                Some(_) => None,
-                None => Some(Dialog::Lossy { path, r12, lost }),
             }
         }
         Dialog::Recover(found) => {

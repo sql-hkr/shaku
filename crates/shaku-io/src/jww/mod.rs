@@ -77,7 +77,8 @@ const LOOK: JwLook = JwLook {
         [0xFFFE_7FFF, 32, 4, 40],
     ],
     discs: [0, 1],
-    radii: [0.5; 10],
+    // As large as the dots of dimensions in Shaku.
+    radii: [0.4; 10],
 };
 
 /// The style that is never printed, as temporary points are not either.

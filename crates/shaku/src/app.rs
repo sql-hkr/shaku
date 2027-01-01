@@ -100,8 +100,6 @@ pub struct Tab {
     stamp: Option<SystemTime>,
     /// Number in the name of a drawing without a file.
     number: usize,
-    /// Characters the user agreed to lose in JWW.
-    pub lossy: String,
     /// A file the user agreed to replace.
     agreed: Option<PathBuf>,
     /// Name of the copy for a restart, unlike that of any other drawing.
@@ -118,7 +116,7 @@ pub struct Tab {
 impl Tab {
     pub fn new(doc: Document, number: usize) -> Tab {
         let s = Session::new(doc);
-        Tab { saved: s.doc.revision(), s, canvas: Canvas::default(), path: None, r12: false, stamp: None, number, lossy: String::new(), agreed: None, key: 0, copied: None, live: None, places: Places::default(), against: None }
+        Tab { saved: s.doc.revision(), s, canvas: Canvas::default(), path: None, r12: false, stamp: None, number, agreed: None, key: 0, copied: None, live: None, places: Places::default(), against: None }
     }
     pub fn dirty(&self) -> bool {
         self.s.doc.revision() != self.saved
@@ -577,11 +575,6 @@ impl App {
         let versions = self.versions.clone();
         let t = self.tab();
         t.s.cancel();
-        let lost: String = files::lost(&t.s.doc, p).chars().filter(|c| !t.lossy.contains(*c)).collect();
-        if !lost.is_empty() {
-            self.dialog = Some(Dialog::Lossy { path: p.into(), r12, lost });
-            return false;
-        }
         let done = files::encode(&t.s.doc, p, r12, Look::PAPER).and_then(|b| files::write(p, &b, versions.as_ref()));
         let warning = match done {
             Ok(w) => w,
@@ -643,10 +636,6 @@ impl App {
                 t.s.info(m!("Wrote {}", p.display()));
                 if let Some(m) = warning {
                     t.s.error(m);
-                }
-                let lost = files::lost(&t.s.doc, p);
-                if !lost.is_empty() {
-                    t.s.error(m!("JWW has no code for these characters; they were written as 〓: {}", files::spaced(&lost)));
                 }
             }
             Err(e) => self.fail(m!("Cannot save {}: {}", p.display(), e).to_string()),
