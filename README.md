@@ -211,6 +211,7 @@ The commands are under the heading Edit.
 - An external reference is read again from its file whenever the drawing is opened. If the file is missing or on another server than the drawing, what was there last is shown, and Shaku says so.
 - Images are kept in the drawing. The file they came from is not needed.
 - Attributes made with `ATTDEF` get their values with `TEXTEDIT` once the block is inserted.
+- A DXF in metres, inches or another unit is shown in millimetres and written in its own unit again. As in AutoCAD, `INSUNITS` changes the unit and leaves the numbers in the file as they are.
 - JWW and DXF R12 get construction lines and rays as lines as long as the drawing, and no wipeouts. Shaku says so when it writes them.
 
 ## Without a window

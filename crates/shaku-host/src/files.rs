@@ -265,6 +265,9 @@ pub fn changes(doc: &Document, path: &Path, r12: bool) -> Vec<(bool, Msg)> {
     if n > 0 {
         out.push((false, m!("The font names of {} texts are not written to DXF.", n)));
     }
+    if let (Some(f @ (Format::Dxf | Format::DxfR12)), Some(u)) = (format, unit_name(doc.settings().unit)) {
+        out.push((false, if f == Format::Dxf { m!("Written in {}, the unit of this drawing.", u) } else { m!("Written in millimetres, not in {}: DXF R12 cannot say which unit it uses.", u) }));
+    }
     if let Some((renamed, (a, b))) = format.map(|f| shaku_io::changed_names(doc, f)).and_then(|v| Some((v.len(), v.into_iter().next()?))) {
         out.push((false, m!("DXF does not allow {} of the names, or has them already. They were changed, such as {} to {}.", renamed, a, b)));
     }
@@ -273,6 +276,20 @@ pub fn changes(doc: &Document, path: &Path, r12: bool) -> Vec<(bool, Msg)> {
         out.push((true, m!("The format has no layouts. Only the model was written, not the {} layouts.", n)));
     }
     out
+}
+
+fn unit_name(number: u8) -> Option<Msg> {
+    Some(match number {
+        1 => m!("inches"),
+        2 => m!("feet"),
+        5 => m!("centimetres"),
+        6 => m!("metres"),
+        7 => m!("kilometres"),
+        10 => m!("yards"),
+        14 => m!("decimetres"),
+        21 => m!("US survey feet"),
+        _ => return None,
+    })
 }
 
 pub fn parts_csv(doc: &Document) -> String {

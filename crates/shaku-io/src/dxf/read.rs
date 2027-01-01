@@ -3,7 +3,7 @@ use crate::{CUT_OFF, Error, Report};
 use encoding_rs::Encoding;
 use shaku_core::geom::*;
 use shaku_core::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
@@ -255,6 +255,9 @@ pub(crate) fn build(raw: Raw) -> (Document, Report) {
     };
     c.tables.settings.scale = scale;
     c.tables.settings.ltscale = positive(var("$LTSCALE", 40)) / scale;
+    if let Some(h) = var("$TEXTSIZE", 40).filter(|h| *h > 0.0) {
+        c.tables.settings.text_height = h / scale;
+    }
     if let (Some(a), Some(b)) = (header.get("$LIMMIN").and_then(|o| o.p(10)), header.get("$LIMMAX").and_then(|o| o.p(10))) {
         let s = (b - a) / scale;
         if s.is_finite() && s.x > 10.0 && s.y > 10.0 && s.x < 1e6 {
@@ -265,6 +268,23 @@ pub(crate) fn build(raw: Raw) -> (Document, Report) {
     if let Some(id) = header.get("$CLAYER").and_then(|o| o.s(8)).and_then(|n| c.layers.get(&n.trim().to_uppercase())) {
         c.tables.current_layer = *id;
     }
+    // New dimensions have to go with those that are there. What the header says was changed after the style was chosen.
+    let current = header.get("$DIMSTYLE").and_then(|o| o.s(2)).unwrap_or("Standard").trim().to_uppercase();
+    let mut dim = c.dimstyles.get(&current).cloned().unwrap_or(DimStyle { scale, ..DimStyle::default() });
+    for (name, code, of_style) in DIM_VARS {
+        if let Some(v) = var(name, code) {
+            vary(&mut dim, of_style, v);
+        }
+    }
+    if let Some(post) = header.get("$DIMPOST").and_then(|o| o.s(1)) {
+        dim = affixes(dim, post);
+    }
+    // There is one scale for all of the drawing.
+    let k = dim.scale / scale;
+    for v in [&mut dim.text_height, &mut dim.arrow_size, &mut dim.ext_offset, &mut dim.ext_beyond, &mut dim.text_gap] {
+        *v *= k;
+    }
+    c.tables.settings.dim = DimStyle { scale: 1.0, ..dim };
     let objects = sections.remove("OBJECTS").unwrap_or_default();
     for (i, o) in objects.iter().filter(|o| o.name == "GROUP").enumerate() {
         let of = o.v.iter().filter(|p| p.code == 340).map(|p| (p.value.trim().to_uppercase(), i as u32 + 1));
@@ -287,33 +307,37 @@ pub(crate) fn build(raw: Raw) -> (Document, Report) {
     }
 
     // Everything else in Shaku is millimetres.
-    let unit = match var("$INSUNITS", 70).unwrap_or(0.0) as i32 {
-        1 => 25.4,
-        2 => 304.8,
-        5 => 10.0,
-        6 => 1000.0,
-        14 => 100.0,
-        _ => 1.0,
-    };
+    let number = var("$INSUNITS", 70).unwrap_or(0.0) as u8;
+    let unit = style::unit(number).unwrap_or(1.0);
     let mut doc = Document::new();
     let mut ents = ents;
     if unit != 1.0 {
         c.report.unit_scale = Some(unit);
-        ents.iter_mut().for_each(|e| scale_entity(e, unit));
+        ents.iter_mut().for_each(|e| in_unit(e, unit));
         for b in c.tables.blocks.values_mut() {
             let b = Arc::make_mut(b);
             b.base = b.base * unit;
-            b.entities.iter_mut().for_each(|e| scale_entity(e, unit));
+            b.entities.iter_mut().for_each(|e| in_unit(e, unit));
             for a in &mut b.attdefs {
                 a.text = a.text.transform(&Transform::scale(unit, unit));
             }
         }
         // The paper keeps its size, one paper millimetre now covers more ground.
-        c.tables.settings.scale *= unit;
-        c.tables.settings.paper = Settings::default().paper;
+        let s = &mut c.tables.settings;
+        (s.unit, s.scale) = (number, s.scale * unit);
+        if s.paper.0 < 100.0 || s.paper.1 < 100.0 {
+            // A sheet in inches, most likely.
+            s.paper = Settings::default().paper;
+        }
+        s.dim.factor /= unit;
     }
     let limits = header.get("$PLIMMIN").and_then(|o| o.p(10)).zip(header.get("$PLIMMAX").and_then(|o| o.p(10)));
     let sheets = c.layouts(&objects, limits, unit);
+    // Pictures of dimensions and the like. Dimensions are drawn anew, so they would only pile up with every save.
+    let inside = c.tables.blocks.values().flat_map(|b| &b.entities);
+    let all = ents.iter().chain(sheets.iter().flat_map(|s| &s.entities)).chain(inside);
+    let used: HashSet<Arc<str>> = all.filter_map(|e| if let Kind::Insert(i) = &e.kind { Some(i.block.clone()) } else { None }).collect();
+    c.tables.blocks.retain(|n, _| !n.starts_with('*') || used.contains(n));
     *doc.tables_mut() = c.tables;
     for e in ents {
         doc.insert(e);
@@ -345,22 +369,6 @@ struct Sheet {
     paper: (f64, f64),
     active: bool,
     entities: Vec<Entity>,
-}
-
-fn scale_entity(e: &mut Entity, k: f64) {
-    match &mut e.kind {
-        // The block content is scaled already.
-        Kind::Insert(i) => i.pos = i.pos * k,
-        Kind::Dimension(d) => {
-            **d = d.transform(&Transform::scale(k, k));
-            d.style.scale *= k;
-            if !d.style.is_plain() {
-                // Written with a unit of its own, so the number has to stay.
-                d.style.factor /= k;
-            }
-        }
-        o => *o = o.transform(&Transform::scale(k, k)),
-    }
 }
 
 /// Text as displayed: `%%c` and `\U+XXXX` escapes resolved.
@@ -630,7 +638,7 @@ impl Ctx {
                     (v.center, v.width, v.height) = (v.center * k, v.width * k, v.height * k);
                 }
                 _ => {
-                    scale_entity(e, k);
+                    in_unit(e, k);
                     if let Kind::Insert(i) = &mut e.kind {
                         // Blocks are in millimetres of the model by now.
                         (i.sx, i.sy) = (i.sx * k / unit, i.sy * k / unit);
@@ -962,18 +970,7 @@ impl Ctx {
                 continue;
             }
             let Some(v) = num(&p.value) else { continue };
-            match code as i32 {
-                144 => style.factor = factor(Some(if self.paper { v.abs() } else { v })),
-                40 if v > 0.0 => style.scale = v,
-                41 => style.arrow_size = v,
-                42 => style.ext_offset = v,
-                44 => style.ext_beyond = v,
-                140 => style.text_height = v,
-                142 if v > 0.0 => style.arrow = Arrow::Tick,
-                147 => style.text_gap = v.abs(),
-                271 => style.decimals = v.clamp(0.0, 8.0) as u8,
-                _ => {}
-            }
+            vary(&mut style, code as i32, if self.paper && code == 144.0 { v.abs() } else { v });
         }
         let text = o.s(1).map(mtext).filter(|t| !t.is_empty() && t != "<>");
         let kind = match o.i(70) & 7 {
@@ -1016,14 +1013,43 @@ impl Ctx {
     }
 }
 
+/// Variables of dimensions in the header: name, its code there and in a style. `$DIMPOST` is a text and goes its own way.
+pub(crate) const DIM_VARS: [(&str, i32, i32); 9] = [
+    ("$DIMSCALE", 40, 40),
+    ("$DIMASZ", 40, 41),
+    ("$DIMEXO", 40, 42),
+    ("$DIMEXE", 40, 44),
+    ("$DIMTXT", 40, 140),
+    ("$DIMTSZ", 40, 142),
+    ("$DIMLFAC", 40, 144),
+    ("$DIMGAP", 40, 147),
+    ("$DIMDEC", 70, 271),
+];
+
+/// Changes one variable of a style.
+fn vary(style: &mut DimStyle, code: i32, v: f64) {
+    match code {
+        40 if v > 0.0 => style.scale = v,
+        41 => style.arrow_size = v,
+        42 => style.ext_offset = v,
+        44 => style.ext_beyond = v,
+        140 if v > 0.0 => style.text_height = v,
+        142 => style.arrow = if v > 0.0 { Arrow::Tick } else { Arrow::Filled },
+        144 => style.factor = factor(Some(v)),
+        147 => style.text_gap = v.abs(),
+        271 => style.decimals = v.clamp(0.0, 8.0) as u8,
+        _ => {}
+    }
+}
+
 /// Negative factors are for layouts only; the model shows the plain length.
 fn factor(v: Option<f64>) -> f64 {
     v.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(1.0)
 }
 
-/// `prefix<>suffix`; without the sign it is all suffix.
+/// `prefix<>suffix`; without the sign it is all suffix. A point alone is how AutoCAD says that there is none.
 fn affixes(s: DimStyle, post: &str) -> DimStyle {
-    let post = mtext(post);
+    let post = if post.trim() == "." { String::new() } else { mtext(post) };
     let (prefix, suffix) = post.split_once("<>").unwrap_or(("", &post));
     // `[]` stands for the length in a second unit, which is not shown.
     let clean = |s: &str| s.split("[]").next().unwrap_or("").to_string();

@@ -474,3 +474,148 @@ fn names_that_become_the_same_stay_apart() {
     }
     assert!(changed_names(&sample(), Format::Dxf).is_empty() && changed_names(&d, Format::Jww).is_empty());
 }
+
+#[test]
+fn a_file_keeps_its_unit() {
+    let number = |g: &[(i32, String)], name: &str| g.iter().position(|x| x.1 == name).map(|i| g[i + 1].1.clone()).unwrap();
+    let lines = "0=LINE 10=204321 20=-45678.123 11=204326.25 21=0.1";
+    // Labels in the unit of the file, and in millimetres by a factor.
+    let style = |k: f64| format!("0=TABLE 2=DIMSTYLE 0=DIMSTYLE 2=mm 144={k:?} 271=2 0=DIMSTYLE 2=Standard 271=2 0=ENDTAB");
+    let dims = ["Standard", "mm"].map(|s| format!("0=DIMENSION 3={s} 70=0 10=0 20=7 13=0 23=0 14=5.25 24=0 50=0")).join(" ");
+    for (code, k) in style::UNITS {
+        let file = dxf(&[("HEADER", &format!("9=$INSUNITS 70={code} 9=$DIMSCALE 40=0.5 9=$LTSCALE 40=0.5")), ("TABLES", &style(k)), ("ENTITIES", &format!("{lines} {dims}"))]);
+        let (d, r) = load_bytes(&file, None).unwrap();
+        assert_eq!((r.unit_scale, d.settings().unit), (Some(k), code));
+        assert!(matches!(d.iter().next().unwrap().1.kind, Kind::Line { a, .. } if (a.x / (204321.0 * k) - 1.0).abs() < 1e-14));
+        let labels = |d: &Document| d.iter().filter_map(|(_, e)| if let Kind::Dimension(x) = &e.kind { Some(x.label()) } else { None }).collect::<Vec<_>>();
+        let said = ["5.25".to_string(), d.settings().dim.format(5.25 * k)];
+        assert_eq!(labels(&d), said, "{code}");
+        // By way of our own format as well.
+        let d = load_bytes(&save_bytes(&d, Format::Shaku).unwrap(), None).unwrap().0;
+        is_consistent(&d, Format::Dxf);
+        let g = groups(&d, Format::Dxf);
+        let head = ["$INSUNITS", "$DIMSCALE", "$LTSCALE"].map(|n| number(&g, n));
+        assert_eq!(head, [code.to_string().as_str(), "0.5", "0.5"]);
+        // Those before are of the blocks with the pictures of the dimensions.
+        let g = &g[g.iter().position(|x| x.1 == "ENTITIES").unwrap()..];
+        let at = [10, 20, 11, 21].map(|c| of(g, |k| k == "LINE", c)[0]);
+        assert_eq!(at, ["204321.0", "-45678.123", "204326.25", "0.1"], "{code}");
+        assert_eq!(of(g, |k| k == "DIMENSION", 42), ["5.25", "5.25"]);
+        let back = load_bytes(&save_bytes(&d, Format::Dxf).unwrap(), None).unwrap().0;
+        assert_eq!(labels(&back), said, "{code}");
+        // R12 has no place for it, so it gets what programs expect that do not ask.
+        let r12 = load_bytes(&save_bytes(&d, Format::DxfR12).unwrap(), None).unwrap();
+        assert!(r12.1.unit_scale.is_none() && matches!(r12.0.iter().next().unwrap().1.kind, Kind::Line { a, .. } if (a.x / (204321.0 * k) - 1.0).abs() < 1e-14));
+    }
+    // Without a unit nothing is turned into anything.
+    for head in ["", "9=$INSUNITS 70=0", "9=$INSUNITS 70=4"] {
+        let (d, r) = load_bytes(&dxf(&[("HEADER", head), ("ENTITIES", lines)]), None).unwrap();
+        assert_eq!((r.unit_scale, d.settings().unit), (None, 0));
+        let g = groups(&d, Format::Dxf);
+        assert_eq!((number(&g, "$INSUNITS").as_str(), of(&g, |k| k == "LINE", 10)[0]), ("4", "204321.0"));
+        assert!(!String::from_utf8(save_bytes(&d, Format::Shaku).unwrap()).unwrap().contains("\"unit\""));
+    }
+}
+
+/// The same drawing in any unit: blocks, texts and sheets as well.
+#[test]
+fn every_object_survives_a_unit() {
+    let mut sheets = with_layouts();
+    sheets.tables_mut().blocks.insert("dot".into(), Arc::new(Block { entities: vec![Entity { props: Props::default(), kind: Kind::Circle { c: vec2(1., 0.), r: 2. } }], ..Block::default() }));
+    sheets.add(Kind::Insert(Insert { sx: 3.0, sy: 3.0, ..Insert::new("dot", vec2(50., 60.)) }));
+    for (mut d, (code, _)) in [sample(), sheets].iter().flat_map(|d| style::UNITS.map(|u| (d.snapshot(), u))) {
+        d.tables_mut().settings.unit = code;
+        d.tables_mut().settings.paper = (841.0, 594.0);
+        is_consistent(&d, Format::Dxf);
+        let (r, report) = load_bytes(&save_bytes(&d, Format::Dxf).unwrap(), None).unwrap();
+        assert!(report.is_clean(), "{report:?}");
+        assert!((r.settings().scale / d.settings().scale - 1.0).abs() < 1e-12 && (r.settings().paper.0 - 841.0).abs() < 1e-9);
+        let (a, b): (Vec<_>, Vec<_>) = (d.everywhere().collect(), r.everywhere().collect());
+        assert_eq!(a.len(), b.len());
+        for (x, y) in a.iter().zip(&b) {
+            assert_eq!(x.0, y.0);
+            close(&d, x.2, &r, y.2, 1e-6);
+            match (&x.2.kind, &y.2.kind) {
+                (Kind::Dimension(x), Kind::Dimension(y)) => assert_eq!(x.label(), y.label()),
+                (Kind::Viewport(x), Kind::Viewport(y)) => assert!((x.scale - y.scale).abs() < 1e-9 && x.target.near(y.target, 1e-6)),
+                (Kind::Insert(x), Kind::Insert(y)) => assert!((x.sx - y.sx).abs() < 1e-9 && x.attrs == y.attrs),
+                _ => {}
+            }
+        }
+    }
+}
+
+#[test]
+fn pictures_of_dimensions_do_not_pile_up() {
+    let first = save_bytes(&sample(), Format::Dxf).unwrap();
+    let d = load_bytes(&first, None).unwrap().0;
+    assert_eq!(d.tables().blocks.keys().map(|n| &**n).collect::<Vec<_>>(), ["機器"]);
+    assert!(changed_names(&d, Format::Dxf).is_empty());
+    // One that is used stays.
+    let used = dxf(&[("BLOCKS", "0=BLOCK 2=*U1 10=0 20=0 0=POINT 10=1 20=1 0=ENDBLK 0=BLOCK 2=*U2 10=0 20=0 0=POINT 10=1 20=1 0=ENDBLK"), ("ENTITIES", "0=INSERT 2=*U1 10=0 20=0")]);
+    let d = load_bytes(&used, None).unwrap().0;
+    assert_eq!((d.len(), d.tables().blocks.keys().map(|n| &**n).collect::<Vec<_>>()), (1, vec!["*U1"]));
+}
+
+/// Otherwise a new dimension beside an old one says twice as much in a detail at 2:1.
+#[test]
+fn new_dimensions_match_those_in_the_file() {
+    let vars = "9=$DIMSTYLE 2=Detail 9=$TEXTSIZE 40=7";
+    let style = "0=TABLE 2=DIMSTYLE 0=DIMSTYLE 2=Other 140=9 144=3 0=DIMSTYLE 2=DETAIL 3=<>mm 40=1 41=3 42=0.5 44=2 140=4 142=1 144=0.5 147=1 271=1 0=ENDTAB";
+    let old = "0=DIMENSION 3=Detail 70=0 10=0 20=7 13=0 23=0 14=100 24=0 50=0";
+    let open = |head: &str, tables: &str| load_bytes(&dxf(&[("HEADER", head), ("TABLES", tables), ("ENTITIES", old)]), None).unwrap().0;
+    let there = |d: &Document| d.iter().find_map(|(_, e)| if let Kind::Dimension(x) = &e.kind { Some(x.as_ref().clone()) } else { None }).unwrap();
+    // The style alone, as other programs write it.
+    let d = open(vars, style);
+    let st = d.settings().dim_style();
+    assert_eq!((st.factor, st.text_height, st.arrow_size, st.ext_offset, st.ext_beyond, st.text_gap), (0.5, 4.0, 3.0, 0.5, 2.0, 1.0));
+    assert_eq!((st.decimals, st.arrow, st.suffix.as_str(), d.settings().text_height), (1, Arrow::Tick, "mm", 7.0));
+    assert_eq!(st, there(&d).style);
+    assert_eq!(Dimension::new(there(&d).kind, st).label(), "50mm");
+    // AutoCAD repeats the style in the header, with what was changed since. That counts for new ones only.
+    let d = open(&format!("{vars} 9=$DIMSCALE 40=2 9=$DIMTXT 40=5 9=$DIMLFAC 40=0.25 9=$DIMTSZ 40=0 9=$DIMDEC 70=3 9=$DIMPOST 1=R<>"), style);
+    let st = d.settings().dim_style();
+    assert_eq!((st.scale, st.factor, st.text_height, st.arrow_size, st.decimals, st.arrow), (2.0, 0.25, 5.0, 3.0, 3, Arrow::Filled));
+    assert_eq!((st.prefix.as_str(), st.suffix.as_str(), d.settings().text_height), ("R", "", 3.5));
+    assert_eq!((there(&d).style.factor, there(&d).style.text_height, there(&d).label().as_str()), (0.5, 4.0, "50mm"));
+    // A scale that only the style knows: 1:1 for the drawing, so the sizes take it.
+    let d = open(vars, &style.replace("40=1 ", "40=50 "));
+    assert_eq!((d.settings().scale, d.settings().dim.text_height, d.settings().dim.arrow_size), (1.0, 200.0, 150.0));
+    // Metres: 0.25 m high, and 100 m drawn still say 50.
+    let d = open(&format!("{vars} 9=$INSUNITS 70=6 9=$DIMTXT 40=0.25"), style);
+    let st = d.settings().dim_style();
+    assert!((st.text_height * st.scale - 250.0).abs() < 1e-9 && (d.settings().text_height * d.settings().scale - 7000.0).abs() < 1e-9);
+    assert_eq!(Dimension::new(there(&d).kind, st).label(), "50mm");
+    // Nothing said, or nonsense.
+    for head in ["", "9=$TEXTSIZE 40=0 9=$DIMTXT 40=0 9=$DIMLFAC 40=-2 9=$DIMPOST 1=."] {
+        let d = open(head, "");
+        assert_eq!((d.settings().text_height, &d.settings().dim), (3.0, &DimStyle::default()));
+    }
+}
+
+#[test]
+fn settings_of_dimensions_come_back() {
+    let mut d = Document::new();
+    d.tables_mut().settings.scale = 50.0;
+    d.tables_mut().settings.text_height = 3.5;
+    d.add(Kind::Line { a: Vec2::ZERO, b: vec2(1., 1.) });
+    for arrow in [Arrow::Tick, Arrow::Filled] {
+        let dim = DimStyle { text_height: 4.0, arrow_size: 2.0, arrow, ext_offset: 0.5, ext_beyond: 2.0, text_gap: 1.0, decimals: 1, factor: 0.5, prefix: "約".into(), ..DimStyle::default() };
+        // One that differs from the rest keeps its own arrow.
+        let other = if arrow == Arrow::Tick { Arrow::Filled } else { Arrow::Tick };
+        let style = DimStyle { arrow: other, ..DimStyle { scale: 50.0, ..dim.clone() } };
+        d.add(Kind::Dimension(Box::new(Dimension::aligned(Vec2::ZERO, vec2(100., 0.), vec2(0., 20.), style.clone()))));
+        d.tables_mut().settings.dim = dim.clone();
+        for unit in [0, 6] {
+            d.tables_mut().settings.unit = unit;
+            let (r, _) = load_bytes(&save_bytes(&d, Format::Dxf).unwrap(), None).unwrap();
+            let s = r.settings();
+            assert!((s.dim.factor - 0.5).abs() < 1e-12 && (s.text_height - 3.5).abs() < 1e-12);
+            assert_eq!(DimStyle { factor: 0.5, ..s.dim.clone() }, dim);
+            assert!(r.iter().any(|(_, e)| matches!(&e.kind, Kind::Dimension(x) if x.style.arrow == other)));
+        }
+        // R12 knows no number of decimals.
+        let s = load_bytes(&save_bytes(&d, Format::DxfR12).unwrap(), None).unwrap().0.settings().clone();
+        assert_eq!((DimStyle { decimals: 1, ..s.dim }, s.text_height), (dim, 3.5));
+    }
+}

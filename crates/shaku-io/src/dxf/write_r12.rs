@@ -35,8 +35,25 @@ pub fn write_r12(doc: &Document) -> Vec<u8> {
     o.p2(10, vec2(s.paper.0, s.paper.1) * s.scale);
     o.g(9, "$LTSCALE");
     o.f(40, s.ltscale * s.scale);
-    o.g(9, "$DIMSCALE");
-    o.f(40, s.scale);
+    o.g(9, "$TEXTSIZE");
+    o.f(40, s.text_height * s.scale);
+    let d = s.dim_style();
+    let tick = if d.arrow == Arrow::Tick { d.arrow_size * 0.6 } else { 0.0 };
+    for (name, v) in [
+        ("$DIMSCALE", d.scale),
+        ("$DIMASZ", d.arrow_size),
+        ("$DIMEXO", d.ext_offset),
+        ("$DIMEXE", d.ext_beyond),
+        ("$DIMTXT", d.text_height),
+        ("$DIMTSZ", tick),
+        ("$DIMLFAC", d.factor),
+        ("$DIMGAP", d.text_gap),
+    ] {
+        o.g(9, name);
+        o.f(40, v);
+    }
+    o.g(9, "$DIMPOST");
+    o.g(1, if d.prefix.is_empty() && d.suffix.is_empty() { String::new() } else { format!("{}<>{}", d.prefix, d.suffix) });
     o.g(0, "ENDSEC");
 
     o.g(0, "SECTION");

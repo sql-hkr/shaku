@@ -81,6 +81,14 @@ pub struct Linetype {
 
 pub const CONTINUOUS: &str = "Continuous";
 
+/// Units of length other than millimetres: the number DXF gives them (`$INSUNITS`) and millimetres in one.
+pub const UNITS: [(u8, f64); 8] = [(1, 25.4), (2, 304.8), (5, 10.0), (6, 1e3), (7, 1e6), (10, 914.4), (14, 100.0), (21, 1.2e6 / 3937.0)];
+
+/// Millimetres in one, if it is not the millimetre itself.
+pub fn unit(number: u8) -> Option<f64> {
+    UNITS.iter().find(|u| u.0 == number).map(|u| u.1)
+}
+
 pub fn default_linetypes() -> Vec<Linetype> {
     [
         (CONTINUOUS, "Solid line", &[][..]),

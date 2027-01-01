@@ -11,6 +11,8 @@ use std::sync::Arc;
 struct Out {
     s: String,
     handle: u64,
+    /// Numbers went to millimetres and back. 15 digits are what such a number keeps, and give those of the file again.
+    rounded: bool,
 }
 
 impl Out {
@@ -18,6 +20,7 @@ impl Out {
         let _ = writeln!(self.s, "{code:>3}\n{v}");
     }
     fn f(&mut self, code: i32, v: f64) {
+        let v = if self.rounded { format!("{v:.14e}").parse().unwrap_or(v) } else { v };
         // Shortest text that reads back to the same number.
         let _ = writeln!(self.s, "{code:>3}\n{v:?}");
     }
@@ -78,9 +81,11 @@ struct Ctx<'a> {
 
 pub fn write(doc: &Document) -> Vec<u8> {
     let at = doc.space();
-    let doc = &doc.view(shaku_core::MODEL);
+    let converted = in_its_unit(doc);
+    let rounded = converted.is_some();
+    let doc = &converted.as_ref().unwrap_or(doc).view(shaku_core::MODEL);
     let names = Names::of(doc, false);
-    let mut c = Ctx { doc, out: Out { s: String::new(), handle: FIRST_FREE }, dims: vec![], names, layer_handles: BTreeMap::new(), paper: false, groups: BTreeMap::new() };
+    let mut c = Ctx { doc, out: Out { s: String::new(), handle: FIRST_FREE, rounded }, dims: vec![], names, layer_handles: BTreeMap::new(), paper: false, groups: BTreeMap::new() };
     // Entities first: they decide which anonymous blocks exist.
     for (_, e) in doc.iter() {
         c.entity(e, MODEL);
@@ -168,7 +173,7 @@ pub fn write(doc: &Document) -> Vec<u8> {
     c.objects(&sheets);
     let objects = std::mem::take(&mut c.out.s);
 
-    let mut o = Out { s: String::with_capacity(entities.len() + blocks.len() + 20_000), handle: c.out.handle };
+    let mut o = Out { s: String::with_capacity(entities.len() + blocks.len() + 20_000), handle: c.out.handle, rounded };
     header(&mut o, doc, &c.names, at != shaku_core::MODEL);
     for (name, body) in [("CLASSES", WIPEOUT_CLASS), ("TABLES", &tables), ("BLOCKS", ""), ("ENTITIES", &entities), ("OBJECTS", &objects)] {
         o.g(0, "SECTION");
@@ -213,8 +218,8 @@ fn header(o: &mut Out, doc: &Document, names: &Names, on_paper: bool) {
     v("$TEXTSIZE", &mut |o| o.f(40, s.text_height * s.scale));
     v("$DIMSCALE", &mut |o| o.f(40, s.scale));
     v("$CLAYER", &mut |o| o.g(8, names.layer(doc.tables().current_layer)));
-    v("$INSUNITS", &mut |o| o.g(70, 4));
-    v("$MEASUREMENT", &mut |o| o.g(70, 1));
+    v("$INSUNITS", &mut |o| o.g(70, if style::unit(s.unit).is_some() { s.unit } else { 4 }));
+    v("$MEASUREMENT", &mut |o| o.g(70, i32::from(!matches!(s.unit, 1 | 2 | 10 | 21))));
     if on_paper {
         v("$TILEMODE", &mut |o| o.g(70, 0));
     }

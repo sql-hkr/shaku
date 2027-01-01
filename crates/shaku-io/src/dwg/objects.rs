@@ -2,7 +2,7 @@
 use super::Version::{self, *};
 use super::bits::{Bits, V3, flat};
 use super::file::Parts;
-use crate::dxf::{Obj, Pair, Raw, WEIGHTS, mtext};
+use crate::dxf::{DIM_VARS, Obj, Pair, Raw, WEIGHTS, mtext};
 use shaku_core::Vec2;
 use std::collections::HashMap;
 
@@ -450,8 +450,8 @@ impl<'a> Reader<'a> {
         bs(&mut i, 8);
         bl(&mut i, newer(3));
         bs(&mut i, 5 + 14);
-        let ltscale = i.r.bd();
-        bd(&mut i, 20);
+        let (ltscale, textsize) = (i.r.bd(), i.r.bd());
+        bd(&mut i, 19);
         if v < V2010 {
             i.text();
         }
@@ -473,7 +473,7 @@ impl<'a> Reader<'a> {
         }
         i.o = Obj::default();
         dim_vars(&mut i);
-        let dimscale = i.o.v.iter().find(|p| p.code == 40).map_or("1".into(), |p| p.value.clone());
+        let dims = std::mem::take(&mut i.o);
         refer(&mut i, if v >= V2010 { 8 } else { 5 });
         bs(&mut i, 2);
         refer(&mut i, 9 + (v == V2000) as usize + 3);
@@ -489,7 +489,12 @@ impl<'a> Reader<'a> {
         let mut set = |n: &str, o: Obj| _ = self.raw.header.insert(n.into(), o);
         set("$TILEMODE", one(70, tilemode));
         set("$LTSCALE", one(40, ltscale));
-        set("$DIMSCALE", one(40, dimscale));
+        set("$TEXTSIZE", one(40, textsize));
+        for (name, code, of_style) in DIM_VARS.into_iter().chain([("$DIMPOST", 1, 3)]) {
+            if let Some(v) = dims.s(of_style) {
+                set(name, one(code, v));
+            }
+        }
         set("$INSUNITS", one(70, units));
         // Known by its number for now.
         set("$CLAYER", one(8, layer));

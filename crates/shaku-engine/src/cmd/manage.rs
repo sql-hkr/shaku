@@ -352,6 +352,25 @@ pub fn ltscale(io: &mut Io) -> Res {
     Ok(())
 }
 
+/// As in AutoCAD the numbers in the file stay and mean another unit. Here everything is in millimetres,
+/// so it is the drawing that gets larger or smaller.
+pub fn units(io: &mut Io) -> Res {
+    let now = io.doc.settings().unit;
+    let n = io.num(m!("Unit of the drawing: 1 inches, 2 feet, 4 millimetres, 5 centimetres, 6 metres"), if now == 0 { 4.0 } else { now as f64 })?;
+    let Some(unit) = [0, 4].into_iter().chain(style::UNITS.map(|u| u.0)).find(|u| *u as f64 == n) else {
+        return Err(Stop::Fail(m!("There is no such unit")));
+    };
+    let k = style::unit(unit).unwrap_or(1.0) / style::unit(now).unwrap_or(1.0);
+    if k != 1.0 {
+        // Symbols of the library keep their size for the next ones.
+        io.doc.resize(k, |block| shaku_symbols::get(block).is_some());
+        io.say(m!("The numbers in the DXF stay, and 1 now means {} mm. The drawing changed its size to match.", input::fmt(style::unit(unit).unwrap_or(1.0))));
+        io.request(Request::ZoomExtents);
+    }
+    io.doc.tables_mut().settings.unit = if unit == 4 { 0 } else { unit };
+    Ok(())
+}
+
 pub fn text_size(io: &mut Io) -> Res {
     let v = positive(io.num(m!("Text height on paper in mm"), io.doc.settings().text_height)?)?;
     io.doc.tables_mut().settings.text_height = v;

@@ -4,11 +4,11 @@ mod write;
 mod write_r12;
 
 use shaku_core::style::CONTINUOUS;
-use shaku_core::{Document, LayerId};
+use shaku_core::*;
 use std::collections::{BTreeMap, HashSet};
 
 pub use read::read;
-pub(crate) use read::{Obj, Pair, Raw, build, mtext};
+pub(crate) use read::{DIM_VARS, Obj, Pair, Raw, build, mtext};
 pub use write::write;
 pub use write_r12::write_r12;
 
@@ -23,6 +23,13 @@ fn dxf_weight(w: u16) -> i32 {
 /// Bits of a viewport: turned off, and cut to a shape of its own.
 const OFF: i64 = 0x20000;
 const SHAPED: i64 = 0x10000;
+
+/// The drawing in the unit of the file it came from, for which DXF has a number.
+fn in_its_unit(doc: &Document) -> Option<Document> {
+    let mut d = doc.snapshot();
+    d.resize(1.0 / style::unit(doc.settings().unit)?, |_| false);
+    Some(d)
+}
 
 /// Names may not contain these characters, nor blanks in R12.
 fn clean_name(s: &str, r12: bool) -> String {
