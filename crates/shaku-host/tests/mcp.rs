@@ -107,6 +107,30 @@ fn saving_again_keeps_the_version_before() {
     assert_eq!(lines, [2, 1]);
 }
 
+/// Somebody corrects the file in another program between two saves of the AI.
+#[test]
+fn what_others_have_saved_is_not_written_over() {
+    let mut t = T::new("others");
+    let p = t.dir.join("root/a.shaku");
+    let change = |secs| std::fs::File::options().write(true).open(&p).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(secs)).unwrap();
+    t.ok("draw", json!({"commands": "LINE 0,0 50,0"}));
+    t.ok("save", json!({"path": "a.shaku"}));
+    t.ok("save", json!({}));
+    change(5);
+    // Programs like to pass overwrite without having been asked to, so the first time it does not count.
+    let s = t.err("save", json!({"path": "a.shaku", "overwrite": true}));
+    assert!(s.contains("a.shaku has been saved by somebody else since"), "{s}");
+    assert!(t.err("save", json!({})).contains("exists"));
+    t.ok("save", json!({"overwrite": true}));
+    t.ok("save", json!({}));
+    // The same for a file that was opened. One that is gone can be written again.
+    t.ok("open", json!({"path": "a.shaku"}));
+    change(9);
+    assert!(t.err("save", json!({"overwrite": true})).contains("somebody else"));
+    std::fs::remove_file(&p).unwrap();
+    t.ok("save", json!({}));
+}
+
 #[test]
 fn what_differs_from_a_file() {
     let mut t = T::new("compare");

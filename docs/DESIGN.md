@@ -492,7 +492,7 @@ What an AI pays for is the text it reads, the text it writes and the number of r
   Before writing, the result is read back to make sure that only the intended change was made, and files in an unknown notation are not touched. Permissions and links are kept.
 - **When the window opens**: AI apps start their servers whether they are used or not, so `--show` opens the window once, when there is a first drawing.
 - **Safety**: reading and writing are limited to `--root` (by default the folder it was started in). Symbolic links cannot lead outside.
-  An existing file is overwritten only if this server wrote it or if `overwrite: true` is given.
+  An existing file is overwritten only if this server wrote it last or if `overwrite: true` is given.
 
 ### The cursor of the AI (`cursor`)
 
@@ -518,6 +518,7 @@ What an AI pays for is the text it reads, the text it writes and the number of r
   People go through the changes when the AI is done, so the server looks for such files while it waits for the next call.
   What has changed again since is left alone, as an object cannot be half taken back.
 - The AI is told once, with its next reply, what was taken back. Its own `undo` does not undo what a person did, as it would put back just what somebody did not want.
+- A person may save the drawing meanwhile, in the window or in Jw_cad. `save` then refuses once and says so, even with `overwrite`: AI programs pass that without having been asked to.
 - Once the server has ended, taking back is an ordinary edit of the drawing that stays in the tab. The list keeps both states of each object for that.
 - `shaku --film FOLDER` keeps pictures of the window, one every 0.2 seconds.
 - The GUI also reads an open file again when something else has changed it. With unsaved changes it does not, and asks when saving.
