@@ -6,12 +6,14 @@ use crate::places;
 use crate::theme::Theme;
 use crate::ui::{color32, layer_combo, picked, plate, swatch};
 use crate::{icons, ui};
+use eframe::egui;
 use eframe::egui::containers::menu::MenuButton;
 use eframe::egui::{Align, Button, Color32, Label, Layout, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextStyle, Ui, pos2, vec2};
 use shaku_core::snap::SnapKind;
 use shaku_core::*;
 use shaku_engine::fields::{self, Field};
 use shaku_engine::{Session, Value, Want, input, m, tr};
+use shaku_host::updates;
 
 /// Room for the current layer, which the panels show on the other screen.
 const LAYER: f32 = 120.0;
@@ -41,6 +43,14 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             let hidden = app.tab().s.doc.tables().hidden.len();
             if hidden > 0 && chip(ui, &t, "HIDEOBJECTS", &hidden.to_string(), true, None).on_hover_text(format!("{}\n{}\nUNISOLATEOBJECTS", m!("{} hidden", hidden), t!("Show all objects again"))).clicked() {
                 app.run("UNISOLATEOBJECTS");
+            }
+            if let Some(v) = app.config.newer() {
+                let s = m!("Shaku {} is available", v).to_string();
+                let short = wide(ui, &s, TextStyle::Button) + 450.0 > ui.available_width();
+                let tip = format!("{s}\n{}", t!("Open the page to download it"));
+                if chip(ui, &t, "UPDATE", if short { v } else { &s }, false, Some(t.accent.0)).on_hover_text(tip).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(updates::page(v)));
+                }
             }
             let d = &app.tab().s;
             let (text, room) = if d.selection.is_empty() { (RichText::new(m!("{} objects", d.doc.len()).to_string()).weak(), 420.0) } else { (RichText::new(picked(&d.doc, &d.selection)), 0.0) };
@@ -235,7 +245,7 @@ mod tests {
     fn hints_are_translated() {
         let all = ["Select", "Menu", "Next", "Repeat", "Remove", "Deselect", "Pan", "Zoom", "Specify", "Default", "Done", "Undo", "Cancel"];
         assert!(shaku_engine::i18n::missing(all.map(String::from).to_vec()).is_empty());
-        for i in ["OSNAP", "GRID", "ORTHO", "SNAPMODE", "POLAR", "OTRACK", "LWEIGHT", "HIDEOBJECTS", "MOUSE_L", "MOUSE_R", "MOUSE_M", "MOUSE_W"] {
+        for i in ["OSNAP", "GRID", "ORTHO", "SNAPMODE", "POLAR", "OTRACK", "LWEIGHT", "HIDEOBJECTS", "UPDATE", "MOUSE_L", "MOUSE_R", "MOUSE_M", "MOUSE_W"] {
             assert!(icons::has(i), "{i}");
         }
     }

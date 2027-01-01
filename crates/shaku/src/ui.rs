@@ -2023,6 +2023,7 @@ fn settings(app: &mut App, ctx: &egui::Context) -> bool {
                     }
                 });
             }
+            ui.checkbox(&mut app.config.updates, t!("Ask GitHub once a day whether there is a new version"));
             ui.separator();
             heading(ui, t!("Language"));
             ui.horizontal(|ui| {

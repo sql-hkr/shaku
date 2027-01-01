@@ -14,11 +14,12 @@ use shaku_core::snap::SnapModes;
 use shaku_core::*;
 use shaku_engine::{Line, Request, Session, find, i18n, input, m};
 use shaku_host::recovery::{Found, Meta, Recovery};
-use shaku_host::files;
+use shaku_host::{files, updates};
 use shaku_host::versions::{self, Version, Versions};
 use shaku_io::Format;
 use shaku_render::Look;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -51,6 +52,11 @@ pub struct Config {
     pub print: crate::print::Choice,
     /// Where AI programs may read and write drawings; none: with the documents.
     pub ai_folder: Option<PathBuf>,
+    /// Ask for new versions.
+    pub updates: bool,
+    /// When there was an answer, in seconds since 1970, and the newest version it told.
+    asked: u64,
+    newest: String,
 }
 
 impl Config {
@@ -59,6 +65,11 @@ impl Config {
         self.used.retain(|u| u != name);
         self.used.insert(0, name.into());
         self.used.truncate(30);
+    }
+
+    /// A version after this one.
+    pub fn newer(&self) -> Option<&str> {
+        Some(&*self.newest).filter(|v| self.updates && updates::newer(v, env!("CARGO_PKG_VERSION")))
     }
 }
 
@@ -86,6 +97,9 @@ impl Default for Config {
             autosave: 1,
             print: Default::default(),
             ai_folder: None,
+            updates: true,
+            asked: 0,
+            newest: String::new(),
         }
     }
 }
@@ -208,6 +222,7 @@ pub struct App {
     recovery: Option<Recovery>,
     pub versions: Option<Versions>,
     pub live: Option<Live>,
+    newest: Option<Receiver<String>>,
     keys: u64,
     copied_at: Option<Instant>,
     copy_error: String,
@@ -231,6 +246,10 @@ fn readable() -> Vec<&'static str> {
 
 fn stamp(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
 /// Open files and when they were written, as far as the window knows.
@@ -285,6 +304,7 @@ impl App {
             recovery: None,
             versions: Versions::standard(),
             live: None,
+            newest: None,
             keys: 0,
             copied_at: None,
             copy_error: String::new(),
@@ -302,6 +322,7 @@ impl App {
         if !test {
             a.look_for_copies();
             a.live = Live::start(&cc.egui_ctx);
+            a.look_for_updates(&cc.egui_ctx);
         }
         if a.shot.film.is_some() {
             a.live = Live::start(&cc.egui_ctx);
@@ -319,6 +340,22 @@ impl App {
             }
         }
         a
+    }
+
+    /// Once a day. Without an answer, the next start asks again.
+    fn look_for_updates(&mut self, ctx: &egui::Context) {
+        if !self.config.updates || now().abs_diff(self.config.asked) < updates::DAY {
+            return;
+        }
+        let (to, from) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            if let Some(v) = updates::ask() {
+                let _ = to.send(v);
+                ctx.request_repaint();
+            }
+        });
+        self.newest = Some(from);
     }
 
     fn language(&self) {
@@ -1045,6 +1082,9 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.copy_unsaved(ctx, false);
         self.follow();
+        if let Some(v) = self.newest.as_ref().and_then(|n| n.try_recv().ok()) {
+            (self.config.asked, self.config.newest) = (now(), v);
+        }
     }
 
     /// The system may end the program without asking about unsaved drawings; Quit in the menu of
