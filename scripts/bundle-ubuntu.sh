@@ -65,7 +65,7 @@ Architecture: $arch
 Maintainer: sql-hkr <sql-hkr@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: libc6 (>= ${libc#GLIBC_}), libgcc-s1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libvulkan1 | libegl1
-Recommends: curl, fonts-noto-cjk, fonts-dejavu-core, cups-client, xdg-utils, xdg-desktop-portal, mesa-vulkan-drivers | libegl-mesa0
+Recommends: curl, fonts-noto-cjk, fonts-dejavu-core, cups-client, xdg-utils, xdg-desktop-portal, zenity, mesa-vulkan-drivers | libegl-mesa0
 Section: graphics
 Priority: optional
 Homepage: https://github.com/sql-hkr/shaku
