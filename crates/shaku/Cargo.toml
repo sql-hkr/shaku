@@ -19,3 +19,7 @@ bytemuck.workspace = true
 sys-locale.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+# For the colour of the title bar. It has to be the version that eframe uses.
+[target.'cfg(windows)'.dependencies]
+winit = { version = "0.30", default-features = false }

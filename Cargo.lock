@@ -2986,6 +2986,7 @@ dependencies = [
  "shaku-render",
  "shaku-symbols",
  "sys-locale",
+ "winit",
 ]
 
 [[package]]

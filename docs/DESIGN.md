@@ -374,6 +374,9 @@ two keys, `]` and `[`, serve all of them. The idea is the quickfix list of Vim.
 
 One solid that is a square from the front, a circle from above and a triangle from the side: the three views of a drawing. The icon is the view from the front.
 All of it is computed by `scripts/icon.py`, with fewer and larger faces for 32 pixels and less, where fine lines run together. `scripts/icon-macos.sh` makes the files from it.
+On Windows the colour of the title bar is set before the window shows (`App::new`). egui sets it just after, and then Windows often keeps the old one
+under white letters (emilk/egui#9420). This needs `winit` by name, which eframe brings along anyway.
+
 Windows takes the icon of a program from inside the `.exe`. `build.rs` writes `Shaku.ico` as a resource for the linker, which is 30 lines instead of a crate that needs the tools of the Windows SDK.
 `docs/banner.svg` at the top of the README is an SVG that moves by itself: the solid turns from one view to the next, and the commands of `examples/motor-starter.txt` run by. A GIF was twenty times as large.
 
