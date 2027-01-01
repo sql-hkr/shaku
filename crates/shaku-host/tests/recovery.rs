@@ -1,5 +1,5 @@
 use shaku_core::*;
-use shaku_host::files;
+use shaku_host::files::{self, Loss};
 use shaku_host::recovery::{Meta, Recovery};
 use shaku_host::versions::{NUMBER, Versions};
 use std::path::PathBuf;
@@ -33,7 +33,7 @@ fn drawing(lines: usize) -> Document {
 
 fn meta(number: usize) -> Meta {
     let now = SystemTime::now();
-    Meta { path: Some("/somewhere/図面.jww".into()), stamp: Some(now), r12: false, number, at: now }
+    Meta { path: Some("/somewhere/図面.jww".into()), stamp: Some(now), r12: false, number, at: now, loss: None }
 }
 
 #[test]
@@ -180,4 +180,33 @@ fn a_version_that_cannot_be_kept_does_not_stop_saving() {
     let said = files::write(&p, b"new", Some(&Versions::at(&file))).unwrap().unwrap().to_string();
     assert!(said.contains("could not be kept"), "{said}");
     assert_eq!(std::fs::read(&p).unwrap(), b"new");
+}
+
+#[test]
+fn what_a_file_would_lose_is_remembered() {
+    let root = Dir::new("loss");
+    std::fs::create_dir_all(&root.0).unwrap();
+    let (file, other) = (root.0.join("a.dxf"), root.0.join("b.dxf"));
+    std::fs::write(&file, "x").unwrap();
+    std::fs::write(&other, "x").unwrap();
+    let mut r = shaku_io::Report::default();
+    assert!(Loss::of(&file, &r).is_none());
+    // These are written again as they were.
+    r.skip("picture data");
+    assert!(Loss::of(&file, &r).is_none());
+    r.skip("MULTILEADER");
+    let loss = Loss::of(&file, &r).unwrap();
+    assert_eq!(loss.by(&file).unwrap(), "MULTILEADER × 1");
+    assert_eq!(loss.by(&root.0.join("../").join(root.0.file_name().unwrap()).join("a.dxf")).unwrap(), "MULTILEADER × 1");
+    assert!(loss.by(&other).is_none() && loss.by(&root.0.join("new.dxf")).is_none());
+
+    // Also over a restart, and a copy of an older version has none.
+    let copies = root.0.join("copies");
+    let a = Recovery::start(&copies).unwrap();
+    a.write(1, &drawing(1), Meta { loss: Some(loss.clone()), ..meta(1) });
+    a.write(2, &drawing(1), meta(2));
+    drop(a);
+    let b = Recovery::start(&copies).unwrap();
+    let found: Vec<Option<Loss>> = b.found().iter().map(|f| f.meta.clone().unwrap().loss).collect();
+    assert_eq!(found, [Some(loss), None]);
 }

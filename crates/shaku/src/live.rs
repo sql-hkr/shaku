@@ -189,6 +189,7 @@ impl Tab {
             self.belongs_to(p);
         }
         let d = &self.s.doc;
+        self.loss = news.loss.map(|l| *l);
         self.live = Some(Follow { who, dir, revision: d.revision(), came, path: news.path, saved: news.saved, opened: news.opened, asked: asked.unwrap_or_default(), told: self.s.selection.clone() });
         self.clean();
     }

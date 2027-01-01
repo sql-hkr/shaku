@@ -3,6 +3,7 @@
 //! Every running program has a folder of its own and holds a lock in it. When the lock of a
 //! folder can be taken, its program is gone, and the drawings in it wait to be restored.
 //! A copy is an ordinary `.shaku` file with one more field, so that it can be opened by hand too.
+use crate::files::Loss;
 use serde::{Deserialize, Serialize};
 use shaku_core::{Document, prof};
 use shaku_io::Format;
@@ -24,6 +25,8 @@ pub struct Meta {
     /// Number in the name of a drawing without a file.
     pub number: usize,
     pub at: SystemTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loss: Option<Loss>,
 }
 
 /// A copy left behind.

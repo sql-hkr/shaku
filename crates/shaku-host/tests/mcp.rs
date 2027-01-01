@@ -228,6 +228,30 @@ fn a_file_that_is_cut_off_says_so() {
     assert!(s.contains("Not carried over: the end of the file"), "{s}");
 }
 
+/// What could not be read is in the file until it is saved over.
+#[test]
+fn saving_over_says_what_goes() {
+    let mut t = T::new("lossy");
+    let file = t.dir.join("root/plan.dxf");
+    let leader = "0\nMULTILEADER\n8\n0\n";
+    let whole = format!("0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n9\n21\n0\n{}0\nENDSEC\n0\nEOF\n", leader.repeat(12));
+    std::fs::write(&file, &whole).unwrap();
+    t.ok("open", json!({"path": "plan.dxf"}));
+    // Nothing goes from a new file.
+    let s = t.ok("save", json!({"path": "copy.dxf"}));
+    assert!(!s.contains("MULTILEADER"), "{s}");
+    // Going back to the first one still does, also when the AI says overwrite at once.
+    let s = t.err("save", json!({"path": "plan.dxf", "overwrite": true}));
+    assert!(s.contains("removes what Shaku could not read: MULTILEADER × 12") && !s.contains('\n'), "{s}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), whole);
+    t.ok("save", json!({"path": "plan.dxf", "overwrite": true}));
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("MULTILEADER"));
+    // Said once, and never where all was read.
+    t.ok("save", json!({}));
+    t.ok("open", json!({"path": "plan.dxf"}));
+    t.ok("save", json!({"overwrite": true}));
+}
+
 #[test]
 fn check_finds_and_helps() {
     let mut t = T::new("finds");

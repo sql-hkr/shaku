@@ -61,6 +61,8 @@ pub enum Dialog {
     Unsaved,
     /// The file changed on disk since it was read.
     Overwrite,
+    /// The file holds more than could be read: where to save, whether as R12, and what would go.
+    Lossy(PathBuf, bool, String),
     Print,
     /// Drawings of a program that ended without saving them.
     Recover(Vec<Found>),
@@ -1931,6 +1933,25 @@ fn dialogs(app: &mut App, ctx: &egui::Context) {
                 }
                 Some(_) => None,
                 None => Some(Dialog::Overwrite),
+            }
+        }
+        Dialog::Lossy(p, r12, gone) => {
+            let s = m!("Shaku could not read everything in {}. Saving over it removes: {}", crate::app::title(Some(&p), 0), gone).to_string();
+            match ask(t!("Replace the file?"), s, &[t!("Save as…"), t!("Replace"), t!("Cancel")]) {
+                Some(0) => {
+                    let f = Format::from_path(&p).unwrap_or(Format::Shaku);
+                    app.save_as(if r12 { Format::DxfR12 } else { f });
+                    app.dialog.take()
+                }
+                Some(1) => {
+                    let loss = app.tab().loss.take();
+                    if !app.write(&p, r12) {
+                        app.tab().loss = loss;
+                    }
+                    app.dialog.take()
+                }
+                Some(_) => None,
+                None => Some(Dialog::Lossy(p, r12, gone)),
             }
         }
         Dialog::Recover(found) => {
