@@ -36,6 +36,15 @@ pub fn ask_justify(io: &mut Io) -> Res<(HAlign, VAlign)> {
     Ok(justify(k))
 }
 
+/// Where texts are held while they grow; `None` is the point each of them has.
+pub fn ask_base(io: &mut Io) -> Res<Option<(HAlign, VAlign)>> {
+    let ask = io.ask(Want::Key, m!("Base point for scaling")).key("E", "Existing").key("L", "Left").key("C", "Center").key("M", "Middle").key("R", "Right");
+    Ok(match nine(ask).default("E".into()).get()? {
+        Input::Key(k) if k != "E" => Some(justify(k)),
+        _ => None,
+    })
+}
+
 /// Lines of text in a box, broken at its width.
 pub fn mtext(io: &mut Io) -> Res {
     let s = io.doc.settings();

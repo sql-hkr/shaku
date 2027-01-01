@@ -1,4 +1,5 @@
 use super::draw::positive;
+use super::manage;
 use crate::io::*;
 use crate::{input, m};
 use shaku_core::*;
@@ -496,9 +497,22 @@ pub fn matchprop(io: &mut Io) -> Res {
             (Kind::Dimension(a), Kind::Dimension(b)) => a.style = b.style.clone(),
             _ => {}
         }
-        io.doc.replace(id, Entity { props: src.props.clone(), kind });
+        // What is moved together is not a look.
+        io.doc.replace(id, Entity { props: Props { group: e.props.group, ..src.props.clone() }, kind });
     }
     Ok(())
+}
+
+/// What the objects have, or `*` where they differ, as in the side panel.
+fn shared(io: &Io, ids: &[Id], of: impl Fn(&Props) -> String) -> String {
+    let mut all = ids.iter().filter_map(|i| Some(of(&io.doc.get(*i)?.props)));
+    let first = all.next().unwrap_or_default();
+    if all.all(|x| x == first) { first } else { "*".into() }
+}
+
+/// `None` is Enter: every object keeps its own.
+fn new_value(io: &mut Io, msg: crate::i18n::Msg, now: String) -> Res<Option<String>> {
+    Ok(if let Input::Text(s) = io.ask(Want::Text, msg).default(now).get()? { Some(s) } else { None })
 }
 
 pub fn chprop(io: &mut Io) -> Res {
@@ -518,23 +532,37 @@ pub fn chprop(io: &mut Io) -> Res {
         let Input::Key(k) = a else { return Ok(()) };
         let set: Box<dyn Fn(&mut Props)> = match k {
             "C" => {
-                let c = super::manage::ask_color(io, Color::ByLayer)?;
+                let now = shared(io, &ids, |p| input::color_name(p.color));
+                let Some(s) = new_value(io, m!("Color (1-255, name, #rrggbb, BYLAYER)"), now)? else { continue };
+                let c = manage::color_named(&s)?;
                 Box::new(move |p| p.color = c)
             }
             "LA" => {
-                let l = super::manage::ask_layer(io)?;
+                let now = shared(io, &ids, |p| io.doc.tables().layer(p.layer).name.clone());
+                let Some(s) = new_value(io, m!("Layer name"), now)? else { continue };
+                let l = manage::layer_named(io, &s)?;
                 Box::new(move |p| p.layer = l)
             }
             "LT" => {
-                let l = super::manage::ask_linetype(io)?;
+                let now = shared(io, &ids, |p| match &p.linetype {
+                    LinetypeRef::ByLayer => "BYLAYER".into(),
+                    LinetypeRef::ByBlock => "BYBLOCK".into(),
+                    LinetypeRef::Named(n) => n.to_string(),
+                });
+                let Some(s) = new_value(io, manage::linetypes(io), now)? else { continue };
+                let l = manage::linetype_named(io, &s)?;
                 Box::new(move |p| p.linetype = l.clone())
             }
             "S" => {
-                let v = positive(io.num(m!("Linetype scale"), 1.0)?)?;
+                let now = shared(io, &ids, |p| input::fmt(p.ltscale));
+                let Input::Num(v) = io.ask(Want::Num, m!("Linetype scale")).default(now).measure()? else { continue };
+                let v = positive(v)?;
                 Box::new(move |p| p.ltscale = v)
             }
             _ => {
-                let w = super::manage::ask_weight(io)?;
+                let now = shared(io, &ids, |p| p.weight.map_or("BYLAYER".into(), |w| input::fmt(w as f64 / 100.0)));
+                let Some(s) = new_value(io, m!("Lineweight in mm (0-2.11, BYLAYER)"), now)? else { continue };
+                let w = manage::weight_named(&s)?;
                 Box::new(move |p| p.weight = w)
             }
         };

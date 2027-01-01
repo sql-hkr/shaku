@@ -8,30 +8,50 @@ use std::sync::Arc;
 
 pub fn ask_color(io: &mut Io, default: Color) -> Res<Color> {
     let s = io.text(m!("Color (1-255, name, #rrggbb, BYLAYER)"), &input::color_name(default))?;
-    input::color(&s).ok_or_else(|| Stop::Fail(m!("Unknown color: {}", s)))
+    color_named(&s)
+}
+
+pub fn color_named(s: &str) -> Res<Color> {
+    input::color(s).ok_or_else(|| Stop::Fail(m!("Unknown color: {}", s)))
 }
 
 pub fn ask_layer(io: &mut Io) -> Res<LayerId> {
     let s = io.text(m!("Layer name"), &io.doc.tables().layer(io.doc.tables().current_layer).name.clone())?;
-    io.doc.tables().layer_by_name(&s).ok_or_else(|| Stop::Fail(m!("No such layer: {}", s)))
+    layer_named(io, &s)
+}
+
+pub fn layer_named(io: &Io, s: &str) -> Res<LayerId> {
+    io.doc.tables().layer_by_name(s).ok_or_else(|| Stop::Fail(m!("No such layer: {}", s)))
 }
 
 pub fn ask_linetype(io: &mut Io) -> Res<LinetypeRef> {
+    let s = io.text(linetypes(io), "BYLAYER")?;
+    linetype_named(io, &s)
+}
+
+pub fn linetypes(io: &Io) -> i18n::Msg {
     let names: Vec<String> = io.doc.tables().linetypes.iter().map(|l| l.name.to_string()).collect();
-    let s = io.text(m!("Linetype (BYLAYER, {})", names.join(", ")), "BYLAYER")?;
+    m!("Linetype (BYLAYER, {})", names.join(", "))
+}
+
+pub fn linetype_named(io: &Io, s: &str) -> Res<LinetypeRef> {
     if s.eq_ignore_ascii_case("BYLAYER") {
         return Ok(LinetypeRef::ByLayer);
     }
-    let l = io.doc.tables().linetype(&s).ok_or_else(|| Stop::Fail(m!("Unknown linetype: {}", s)))?;
+    let l = io.doc.tables().linetype(s).ok_or_else(|| Stop::Fail(m!("Unknown linetype: {}", s)))?;
     Ok(LinetypeRef::Named(l.name.clone()))
 }
 
 pub fn ask_weight(io: &mut Io) -> Res<Option<u16>> {
     let s = io.text(m!("Lineweight in mm (0-2.11, BYLAYER)"), "BYLAYER")?;
+    weight_named(&s)
+}
+
+pub fn weight_named(s: &str) -> Res<Option<u16>> {
     if s.eq_ignore_ascii_case("BYLAYER") {
         return Ok(None);
     }
-    match input::number(&input::normalize(&s)) {
+    match input::number(&input::normalize(s)) {
         Some(v) if (0.0..=2.11).contains(&v) => Ok(Some((v * 100.0).round() as u16)),
         _ => Err(Stop::Fail(m!("Not a number: {}", s))),
     }
