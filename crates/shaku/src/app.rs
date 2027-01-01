@@ -1070,13 +1070,14 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn raw_input_hook(&mut self, _: &egui::Context, raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         if !self.shot.keys.is_empty() {
             // Nobody else at the mouse meanwhile.
             raw.events.clear();
             raw.focused = true;
             self.shot.hand(raw);
         }
+        ui::one_input(self, ctx, &mut raw.events);
     }
 
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
