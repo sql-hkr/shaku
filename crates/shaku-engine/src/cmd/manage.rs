@@ -462,6 +462,10 @@ pub fn options(io: &mut Io) -> Res {
     io.request(Request::Settings);
     Ok(())
 }
+pub fn take_back(io: &mut Io) -> Res {
+    io.request(Request::TakeBack);
+    Ok(())
+}
 pub fn history(io: &mut Io) -> Res {
     io.request(Request::History);
     Ok(())

@@ -367,7 +367,8 @@ two keys, `]` and `[`, serve all of them. The idea is the quickfix list of Vim.
 - When a problem is mended, `]` goes on to the one that was behind it, not back to the start.
 - Files of others have dozens or hundreds of problems, often on purpose, such as a room name across a floor pattern. What a file had when it was opened is therefore kept apart, and what is new comes first.
 - AI is told once that 30 lines are drawn twice, which is short. A person has to see each of them, so the list has one place for each (`Problem::each`).
-- Changes by an AI that lie within 5 mm on paper are one place. The latest 500 are kept.
+- Changes by an AI that lie within 5 mm on paper are one place. The latest 500 are kept. Each can be taken back and brought back, and while one is looked at, what was there before shows in the colors of COMPARE.
+  Whether a change still stands is read from the drawing every time, so the list cannot disagree with it, whoever undid something.
 - A check that breaks off shows `?`, not 0.
 
 ### The icon (`crates/shaku/icon`)
@@ -512,7 +513,12 @@ What an AI pays for is the text it reads, the text it writes and the number of r
   It writes nothing when no window is watching. The folder disappears when the server ends.
 - When a window finds a locked folder (a thread of its own looks for them), it opens a tab with the name of the AI and shows each change as it arrives.
   If a person edits that tab, the drawing stays theirs and the AI goes on in another tab.
-- In the other direction, only the numbers of the objects selected in the window are passed on. The next reply to the AI says that the user selected #12, so a person can just say "this one".
+- In the other direction, the numbers of the objects selected in the window are passed on. The next reply to the AI says that the user selected #12, so a person can just say "this one".
+- The window can also ask for a change to be taken back (`TAKEBACK`), by leaving a file in the folder. Only the server writes its drawing, so window and AI never have two versions of it.
+  People go through the changes when the AI is done, so the server looks for such files while it waits for the next call.
+  What has changed again since is left alone, as an object cannot be half taken back.
+- The AI is told once, with its next reply, what was taken back. Its own `undo` does not undo what a person did, as it would put back just what somebody did not want.
+- Once the server has ended, taking back is an ordinary edit of the drawing that stays in the tab. The list keeps both states of each object for that.
 - `shaku --film FOLDER` keeps pictures of the window, one every 0.2 seconds.
 - The GUI also reads an open file again when something else has changed it. With unsaved changes it does not, and asks when saving.
 
