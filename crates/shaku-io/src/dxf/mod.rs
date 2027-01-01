@@ -8,7 +8,7 @@ use shaku_core::*;
 use std::collections::{BTreeMap, HashSet};
 
 pub use read::read;
-pub(crate) use read::{Obj, Pair, Raw, build, mtext};
+pub(crate) use read::{DIM_VARS, Obj, Pair, Raw, build, mtext};
 pub use write::write;
 pub use write_r12::write_r12;
 

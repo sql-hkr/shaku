@@ -186,7 +186,9 @@ Dependencies go one way only, from top to bottom.
   Numbers are then written with 15 digits, which gives those of the file again. R12 has no place for a unit and gets millimetres, and the message says so.
 - INSUNITS says what the numbers of a drawing mean, as in AutoCAD, and leaves them alone. As everything is in millimetres here, the objects change
   their size instead. Symbols of the library are the exception: their inserts change, since new ones would otherwise not fit the old (`Document::resize`).
-- What a dimension says stays as it was in the file: only its factor changes, and new dimensions get the factor of the file's style.
+- What a dimension says stays as it was in the file: only its factor changes.
+- New dimensions and texts take the sizes of the file, with the factor: otherwise one in a detail at 2:1 says twice as much as its neighbour.
+  The header goes before the current style, since AutoCAD writes there what was changed after the style was chosen.
 - DXF does not allow every character in names, and case does not count there. Two names that would become one get a number (`dxf::Names`), since a
   second block of the same name is lost when the file is read. The message gives their number and one of them.
 - Arc lengths are written to DXF as angular dimensions with their label as text, which every program shows, and are known again by that label.

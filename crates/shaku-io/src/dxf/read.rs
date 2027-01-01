@@ -255,6 +255,9 @@ pub(crate) fn build(raw: Raw) -> (Document, Report) {
     };
     c.tables.settings.scale = scale;
     c.tables.settings.ltscale = positive(var("$LTSCALE", 40)) / scale;
+    if let Some(h) = var("$TEXTSIZE", 40).filter(|h| *h > 0.0) {
+        c.tables.settings.text_height = h / scale;
+    }
     if let (Some(a), Some(b)) = (header.get("$LIMMIN").and_then(|o| o.p(10)), header.get("$LIMMAX").and_then(|o| o.p(10))) {
         let s = (b - a) / scale;
         if s.is_finite() && s.x > 10.0 && s.y > 10.0 && s.x < 1e6 {
@@ -265,6 +268,23 @@ pub(crate) fn build(raw: Raw) -> (Document, Report) {
     if let Some(id) = header.get("$CLAYER").and_then(|o| o.s(8)).and_then(|n| c.layers.get(&n.trim().to_uppercase())) {
         c.tables.current_layer = *id;
     }
+    // New dimensions have to go with those that are there. What the header says was changed after the style was chosen.
+    let current = header.get("$DIMSTYLE").and_then(|o| o.s(2)).unwrap_or("Standard").trim().to_uppercase();
+    let mut dim = c.dimstyles.get(&current).cloned().unwrap_or(DimStyle { scale, ..DimStyle::default() });
+    for (name, code, of_style) in DIM_VARS {
+        if let Some(v) = var(name, code) {
+            vary(&mut dim, of_style, v);
+        }
+    }
+    if let Some(post) = header.get("$DIMPOST").and_then(|o| o.s(1)) {
+        dim = affixes(dim, post);
+    }
+    // There is one scale for all of the drawing.
+    let k = dim.scale / scale;
+    for v in [&mut dim.text_height, &mut dim.arrow_size, &mut dim.ext_offset, &mut dim.ext_beyond, &mut dim.text_gap] {
+        *v *= k;
+    }
+    c.tables.settings.dim = DimStyle { scale: 1.0, ..dim };
     let objects = sections.remove("OBJECTS").unwrap_or_default();
     for (i, o) in objects.iter().filter(|o| o.name == "GROUP").enumerate() {
         let of = o.v.iter().filter(|p| p.code == 340).map(|p| (p.value.trim().to_uppercase(), i as u32 + 1));
@@ -309,9 +329,7 @@ pub(crate) fn build(raw: Raw) -> (Document, Report) {
             // A sheet in inches, most likely.
             s.paper = Settings::default().paper;
         }
-        // New dimensions have to go with those that are there.
-        let current = header.get("$DIMSTYLE").and_then(|o| o.s(2)).unwrap_or("Standard").trim().to_uppercase();
-        s.dim.factor = c.dimstyles.get(&current).map_or(1.0, |d| d.factor) / unit;
+        s.dim.factor /= unit;
     }
     let limits = header.get("$PLIMMIN").and_then(|o| o.p(10)).zip(header.get("$PLIMMAX").and_then(|o| o.p(10)));
     let sheets = c.layouts(&objects, limits, unit);
@@ -952,18 +970,7 @@ impl Ctx {
                 continue;
             }
             let Some(v) = num(&p.value) else { continue };
-            match code as i32 {
-                144 => style.factor = factor(Some(if self.paper { v.abs() } else { v })),
-                40 if v > 0.0 => style.scale = v,
-                41 => style.arrow_size = v,
-                42 => style.ext_offset = v,
-                44 => style.ext_beyond = v,
-                140 => style.text_height = v,
-                142 if v > 0.0 => style.arrow = Arrow::Tick,
-                147 => style.text_gap = v.abs(),
-                271 => style.decimals = v.clamp(0.0, 8.0) as u8,
-                _ => {}
-            }
+            vary(&mut style, code as i32, if self.paper && code == 144.0 { v.abs() } else { v });
         }
         let text = o.s(1).map(mtext).filter(|t| !t.is_empty() && t != "<>");
         let kind = match o.i(70) & 7 {
@@ -1006,14 +1013,43 @@ impl Ctx {
     }
 }
 
+/// Variables of dimensions in the header: name, its code there and in a style. `$DIMPOST` is a text and goes its own way.
+pub(crate) const DIM_VARS: [(&str, i32, i32); 9] = [
+    ("$DIMSCALE", 40, 40),
+    ("$DIMASZ", 40, 41),
+    ("$DIMEXO", 40, 42),
+    ("$DIMEXE", 40, 44),
+    ("$DIMTXT", 40, 140),
+    ("$DIMTSZ", 40, 142),
+    ("$DIMLFAC", 40, 144),
+    ("$DIMGAP", 40, 147),
+    ("$DIMDEC", 70, 271),
+];
+
+/// Changes one variable of a style.
+fn vary(style: &mut DimStyle, code: i32, v: f64) {
+    match code {
+        40 if v > 0.0 => style.scale = v,
+        41 => style.arrow_size = v,
+        42 => style.ext_offset = v,
+        44 => style.ext_beyond = v,
+        140 if v > 0.0 => style.text_height = v,
+        142 => style.arrow = if v > 0.0 { Arrow::Tick } else { Arrow::Filled },
+        144 => style.factor = factor(Some(v)),
+        147 => style.text_gap = v.abs(),
+        271 => style.decimals = v.clamp(0.0, 8.0) as u8,
+        _ => {}
+    }
+}
+
 /// Negative factors are for layouts only; the model shows the plain length.
 fn factor(v: Option<f64>) -> f64 {
     v.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(1.0)
 }
 
-/// `prefix<>suffix`; without the sign it is all suffix.
+/// `prefix<>suffix`; without the sign it is all suffix. A point alone is how AutoCAD says that there is none.
 fn affixes(s: DimStyle, post: &str) -> DimStyle {
-    let post = mtext(post);
+    let post = if post.trim() == "." { String::new() } else { mtext(post) };
     let (prefix, suffix) = post.split_once("<>").unwrap_or(("", &post));
     // `[]` stands for the length in a second unit, which is not shown.
     let clean = |s: &str| s.split("[]").next().unwrap_or("").to_string();

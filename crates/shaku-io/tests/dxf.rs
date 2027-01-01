@@ -556,3 +556,66 @@ fn pictures_of_dimensions_do_not_pile_up() {
     let d = load_bytes(&used, None).unwrap().0;
     assert_eq!((d.len(), d.tables().blocks.keys().map(|n| &**n).collect::<Vec<_>>()), (1, vec!["*U1"]));
 }
+
+/// Otherwise a new dimension beside an old one says twice as much in a detail at 2:1.
+#[test]
+fn new_dimensions_match_those_in_the_file() {
+    let vars = "9=$DIMSTYLE 2=Detail 9=$TEXTSIZE 40=7";
+    let style = "0=TABLE 2=DIMSTYLE 0=DIMSTYLE 2=Other 140=9 144=3 0=DIMSTYLE 2=DETAIL 3=<>mm 40=1 41=3 42=0.5 44=2 140=4 142=1 144=0.5 147=1 271=1 0=ENDTAB";
+    let old = "0=DIMENSION 3=Detail 70=0 10=0 20=7 13=0 23=0 14=100 24=0 50=0";
+    let open = |head: &str, tables: &str| load_bytes(&dxf(&[("HEADER", head), ("TABLES", tables), ("ENTITIES", old)]), None).unwrap().0;
+    let there = |d: &Document| d.iter().find_map(|(_, e)| if let Kind::Dimension(x) = &e.kind { Some(x.as_ref().clone()) } else { None }).unwrap();
+    // The style alone, as other programs write it.
+    let d = open(vars, style);
+    let st = d.settings().dim_style();
+    assert_eq!((st.factor, st.text_height, st.arrow_size, st.ext_offset, st.ext_beyond, st.text_gap), (0.5, 4.0, 3.0, 0.5, 2.0, 1.0));
+    assert_eq!((st.decimals, st.arrow, st.suffix.as_str(), d.settings().text_height), (1, Arrow::Tick, "mm", 7.0));
+    assert_eq!(st, there(&d).style);
+    assert_eq!(Dimension::new(there(&d).kind, st).label(), "50mm");
+    // AutoCAD repeats the style in the header, with what was changed since. That counts for new ones only.
+    let d = open(&format!("{vars} 9=$DIMSCALE 40=2 9=$DIMTXT 40=5 9=$DIMLFAC 40=0.25 9=$DIMTSZ 40=0 9=$DIMDEC 70=3 9=$DIMPOST 1=R<>"), style);
+    let st = d.settings().dim_style();
+    assert_eq!((st.scale, st.factor, st.text_height, st.arrow_size, st.decimals, st.arrow), (2.0, 0.25, 5.0, 3.0, 3, Arrow::Filled));
+    assert_eq!((st.prefix.as_str(), st.suffix.as_str(), d.settings().text_height), ("R", "", 3.5));
+    assert_eq!((there(&d).style.factor, there(&d).style.text_height, there(&d).label().as_str()), (0.5, 4.0, "50mm"));
+    // A scale that only the style knows: 1:1 for the drawing, so the sizes take it.
+    let d = open(vars, &style.replace("40=1 ", "40=50 "));
+    assert_eq!((d.settings().scale, d.settings().dim.text_height, d.settings().dim.arrow_size), (1.0, 200.0, 150.0));
+    // Metres: 0.25 m high, and 100 m drawn still say 50.
+    let d = open(&format!("{vars} 9=$INSUNITS 70=6 9=$DIMTXT 40=0.25"), style);
+    let st = d.settings().dim_style();
+    assert!((st.text_height * st.scale - 250.0).abs() < 1e-9 && (d.settings().text_height * d.settings().scale - 7000.0).abs() < 1e-9);
+    assert_eq!(Dimension::new(there(&d).kind, st).label(), "50mm");
+    // Nothing said, or nonsense.
+    for head in ["", "9=$TEXTSIZE 40=0 9=$DIMTXT 40=0 9=$DIMLFAC 40=-2 9=$DIMPOST 1=."] {
+        let d = open(head, "");
+        assert_eq!((d.settings().text_height, &d.settings().dim), (3.0, &DimStyle::default()));
+    }
+}
+
+#[test]
+fn settings_of_dimensions_come_back() {
+    let mut d = Document::new();
+    d.tables_mut().settings.scale = 50.0;
+    d.tables_mut().settings.text_height = 3.5;
+    d.add(Kind::Line { a: Vec2::ZERO, b: vec2(1., 1.) });
+    for arrow in [Arrow::Tick, Arrow::Filled] {
+        let dim = DimStyle { text_height: 4.0, arrow_size: 2.0, arrow, ext_offset: 0.5, ext_beyond: 2.0, text_gap: 1.0, decimals: 1, factor: 0.5, prefix: "約".into(), ..DimStyle::default() };
+        // One that differs from the rest keeps its own arrow.
+        let other = if arrow == Arrow::Tick { Arrow::Filled } else { Arrow::Tick };
+        let style = DimStyle { arrow: other, ..DimStyle { scale: 50.0, ..dim.clone() } };
+        d.add(Kind::Dimension(Box::new(Dimension::aligned(Vec2::ZERO, vec2(100., 0.), vec2(0., 20.), style.clone()))));
+        d.tables_mut().settings.dim = dim.clone();
+        for unit in [0, 6] {
+            d.tables_mut().settings.unit = unit;
+            let (r, _) = load_bytes(&save_bytes(&d, Format::Dxf).unwrap(), None).unwrap();
+            let s = r.settings();
+            assert!((s.dim.factor - 0.5).abs() < 1e-12 && (s.text_height - 3.5).abs() < 1e-12);
+            assert_eq!(DimStyle { factor: 0.5, ..s.dim.clone() }, dim);
+            assert!(r.iter().any(|(_, e)| matches!(&e.kind, Kind::Dimension(x) if x.style.arrow == other)));
+        }
+        // R12 knows no number of decimals.
+        let s = load_bytes(&save_bytes(&d, Format::DxfR12).unwrap(), None).unwrap().0.settings().clone();
+        assert_eq!((DimStyle { decimals: 1, ..s.dim }, s.text_height), (dim, 3.5));
+    }
+}
