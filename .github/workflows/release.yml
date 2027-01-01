@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
   # Only tries the packages, without a draft.
   pull_request:
-    paths: [.github/workflows/release.yml, scripts/bundle-macos.sh, scripts/licenses.py, crates/shaku/build.rs, crates/shaku/icon/**]
+    paths: [.github/workflows/release.yml, scripts/bundle-macos.sh, scripts/bundle-ubuntu.sh, scripts/licenses.py, crates/shaku/build.rs, crates/shaku/icon/**]
 
 permissions:
   contents: read
@@ -71,23 +71,23 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: scripts/bundle-macos.sh
+      - run: scripts/bundle-macos.sh --dmg
       - name: Try it
         run: |
           set -x # The last line tells which one failed.
-          app=target/Shaku.app
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/disk" target/shaku-*.dmg
+          [ -d "$RUNNER_TEMP/disk/Applications/" ]
+          app=$RUNNER_TEMP/disk/Shaku.app
           [ "$($app/Contents/MacOS/shaku --version)" = "shaku ${{ needs.version.outputs.version }}" ]
           $app/Contents/MacOS/shaku run examples/motor-starter.txt -o "$RUNNER_TEMP/try.pdf"
           [ -s "$RUNNER_TEMP/try.pdf" ]
           [ -s $app/Contents/Resources/licenses.txt ]
           codesign --verify --strict $app
           [ "$(lipo -archs $app/Contents/MacOS/shaku)" = arm64 ]
-      # Not `zip`, which loses what the signature is about.
-      - run: ditto -c -k --keepParent target/Shaku.app "shaku-${{ needs.version.outputs.version }}-macos-arm64.zip"
       - uses: actions/upload-artifact@v7
         with:
           name: macos
-          path: shaku-*.zip
+          path: target/shaku-*.dmg
           if-no-files-found: error
 
   windows:
@@ -125,8 +125,38 @@ jobs:
           path: shaku-*.zip
           if-no-files-found: error
 
+  ubuntu:
+    needs: version
+    if: needs.version.outputs.go == 'true'
+    # The oldest one there is, as the program needs a C library that is not older than the one here.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: scripts/bundle-ubuntu.sh
+      - name: Try it
+        run: |
+          set -x # The last line tells which one failed.
+          sudo apt-get update
+          sudo apt-get install -y ./target/shaku-*.deb xvfb mesa-vulkan-drivers desktop-file-utils
+          [ "$(shaku --version)" = "shaku ${{ needs.version.outputs.version }}" ]
+          shaku run examples/motor-starter.txt -o "$RUNNER_TEMP/try.pdf"
+          [ -s "$RUNNER_TEMP/try.pdf" ]
+          [ -s /usr/share/doc/shaku/licenses.txt ]
+          desktop-file-validate /usr/share/applications/shaku.desktop
+          # The window too, as what it opens while running is not seen in the program.
+          timeout 120 xvfb-run -a shaku --shot "$RUNNER_TEMP/window.png" drawings/pump-room.shaku
+          [ -s "$RUNNER_TEMP/window.png" ]
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ubuntu
+          path: target/shaku-*.deb
+          if-no-files-found: error
+
   draft:
-    needs: [version, macos, windows]
+    needs: [version, macos, windows, ubuntu]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -142,17 +172,18 @@ jobs:
         with:
           merge-multiple: true
       - run: |
-          sha256sum shaku-*.zip | tee SHA256SUMS.txt
+          sha256sum shaku-*.dmg shaku-*.zip shaku-*.deb | tee SHA256SUMS.txt
           cat > notes.md <<'NOTES'
           | System | File |
           |---|---|
-          | macOS 11 or later, Apple silicon | `…-macos-arm64.zip` |
+          | macOS 11 or later, Apple silicon | `…-macos-arm64.dmg` |
           | Windows 10 or later, 64-bit | `…-windows-x64.zip` |
+          | Ubuntu 22.04 or later, 64-bit (x86) | `…-ubuntu-amd64.deb` |
 
-          Unpack the file and open Shaku. The program is not signed yet, so the system asks the first time:
-
-          - **macOS**: try to open it, then go to System Settings → Privacy & Security and choose Open Anyway
-          - **Windows**: choose More info → Run anyway
+          - **macOS**: open the file and drag Shaku onto Applications. Shaku is not signed yet, so macOS blocks it the first time: try to open it, then
+            go to System Settings → Privacy & Security and choose Open Anyway
+          - **Windows**: unpack the file and open Shaku. It is not signed yet, so choose More info → Run anyway the first time
+          - **Ubuntu**: run `sudo apt install ./shaku-*.deb` in the folder of the file. Shaku is then among the applications
 
           Shaku is at an early stage. Keep a copy of drawings that matter before you open them.
           NOTES
@@ -160,10 +191,10 @@ jobs:
             # From an earlier try. What was written into it stays.
             [ "$draft" = true ] || { echo "::error::$TAG has been published"; exit 1; }
             gh release edit "$TAG" --target "$GITHUB_SHA"
-            gh release upload "$TAG" shaku-*.zip SHA256SUMS.txt --clobber
+            gh release upload "$TAG" shaku-*.dmg shaku-*.zip shaku-*.deb SHA256SUMS.txt --clobber
           else
             early=$([[ $TAG == v0.* ]] && echo --prerelease || true)
-            gh release create "$TAG" --draft $early --target "$GITHUB_SHA" --title "Shaku ${TAG#v}" --notes-file notes.md --generate-notes shaku-*.zip SHA256SUMS.txt
+            gh release create "$TAG" --draft $early --target "$GITHUB_SHA" --title "Shaku ${TAG#v}" --notes-file notes.md --generate-notes shaku-*.dmg shaku-*.zip shaku-*.deb SHA256SUMS.txt
           fi
           cat >> "$GITHUB_STEP_SUMMARY" <<SUMMARY
           ## The draft of $TAG is ready
