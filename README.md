@@ -48,6 +48,9 @@ scripts/bundle-ubuntu.sh
 sudo apt install ./target/shaku-*.deb
 ```
 
+Once a day, the window asks GitHub whether there is a new version and says so in the status bar. It sends nothing about you or your
+drawings and downloads nothing. To turn it off, open Options.
+
 ## Formats
 
 | Format | Read | Write | |

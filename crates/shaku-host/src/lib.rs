@@ -10,6 +10,7 @@ pub mod printer;
 pub mod recovery;
 pub mod say;
 mod splice;
+pub mod updates;
 pub mod versions;
 
 use std::path::PathBuf;

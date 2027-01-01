@@ -298,6 +298,14 @@ A pull request that raises the version starts a release: `version` in `Cargo.tom
   has, because a program does not start with a C library older than the one it was built with. `scripts/bundle-ubuntu.sh` needs nothing but what Ubuntu
   has itself. The libraries for the window are opened while running, so no tool finds them: they are listed there by hand, and the release opens the window.
 
+### New versions (shaku-host `updates`)
+
+- The window asks GitHub once a day, when it opens, and shows a newer version in the status bar. It does not fetch or replace anything: that would need
+  signed packages, or a false one could not be told from a real one.
+- `curl` of the system asks, as Shaku has no code for HTTPS and the limit of packages leaves no room for one. Without it, or without a network, nothing is shown.
+- GitHub learns the address of the computer and nothing else. The Options turn it off. The CLI and the MCP server never ask, nor do windows for pictures.
+- Only the number is taken from the answer. The address that a click opens is put together in the program.
+
 ### The clean screen
 
 People mostly use the window to look at what an AI has drawn, so the drawing gets 86% of a window of 1440x900, instead of 53% with all panels.
