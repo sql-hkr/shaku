@@ -8,7 +8,7 @@ widely used on Japanese building sites.
 
 | Subject | Decision | Reason |
 |---|---|---|
-| Code | All of it new. The source of other CAD programs is not consulted | To keep the licence clean |
+| Code | All of it new. What other CAD programs do, and what their users report, is studied; none of their code, symbols, icons or texts is taken | To keep the licence clean |
 | Basis for the formats | Published specifications (JWW: `jwdatafmt.txt` from jwcad.net, DXF: the public Autodesk reference) and the study of real files | As above |
 | Dependencies | Only crates under MIT, Apache-2.0, BSD and similar licences | They go together with the GPL-3.0 of Shaku |
 | Coordinates | `f64`, real size in mm, Y upwards | Precise even at the large coordinates of buildings. They become `f32` only after the change to screen coordinates |
@@ -17,6 +17,30 @@ widely used on Japanese building sites.
 
 One idea was taken from elsewhere, as a concept and not as code: the window and scripts both go through the same named
 commands. Every command can therefore be tested without a screen.
+
+### What comes first
+
+An AI draws and a person answers for the drawing. When two aims are in each other's way, the upper one wins:
+
+1. **No drawing is lost or changed without a word.** What a file format cannot hold, what was not understood and what somebody else has saved meanwhile is told before it is too late.
+   Reading back with our own reader proves little, as a mistake in both goes unseen. A format counts as working when another program has opened the file.
+2. **The person has the last word.** One sees what an AI has done and can take back any part of it. Only one side writes a drawing at a time, so nobody's work is overwritten by a merge.
+3. **Light and fast.** Size, memory, start, the tokens an AI reads and the code to maintain all count. Every limit has a test or a measurement, because such things grow unnoticed.
+4. **Easy to begin with.** Nothing is reachable in one place only, and nothing can be hidden without a way back.
+5. **More functions** come last. The smallest version that solves the problem of a real user is built, and what is open gets finished before something new starts.
+
+Other open CAD programs show why this order: with hundreds of commands and weekly releases, many of their reports are about files that other programs refuse, lost objects, releases that became slower and clicks that are not taken.
+
+### What is left out on purpose
+
+| Left out | Why |
+|---|---|
+| Feature history, constraints, dimensions that drive the shape | A drawing says what is there. Conditions may be checked, but never move anything |
+| Writing DWG | The format is not published, and nobody here can check the result in AutoCAD. A file it refuses is worse than a DXF |
+| LISP, plug-ins, code in drawings | Values, `{…}` and `FOR` cover the need. Foreign code is a risk, and its dialects never end |
+| 3D, land surveying, GIS, building models | Other trades with other data, each as large as Shaku |
+| Several writers in one drawing at once | Nobody has asked for it, and it needs locks or merging |
+| Panels to move and dock | Many small faults for little use. What does not fit a small screen moves into a menu |
 
 ## 2. Structure
 
