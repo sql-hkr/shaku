@@ -182,6 +182,11 @@ pub fn hide(io: &mut Io) -> Res {
     Ok(())
 }
 
+pub fn freeze(io: &mut Io) -> Res {
+    let ids = layers_of(io)?;
+    super::manage::freeze(io, ids.into_iter().collect())
+}
+
 pub fn lock(io: &mut Io) -> Res {
     let ids = layers_of(io)?;
     let t = io.doc.tables_mut();
@@ -201,7 +206,7 @@ pub fn unlock(io: &mut Io) -> Res {
 pub fn make_current(io: &mut Io) -> Res {
     let (id, _) = io.ask(Want::Pick, m!("Select object whose layer will become current")).locked().pick()?;
     if let Some(l) = io.doc.get(id).map(|e| e.props.layer) {
-        io.doc.tables_mut().current_layer = l;
+        super::manage::set_current(io.doc, l).map_err(Stop::Fail)?;
         io.say(m!("Current layer: {}", io.doc.tables().layer(l).name));
     }
     Ok(())

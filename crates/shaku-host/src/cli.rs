@@ -301,7 +301,7 @@ fn info_of(d: &Document) -> Value {
         .map(|(i, l)| {
             json!({
                 "name": l.name, "color": input::color_name(l.color), "linetype": &*l.linetype, "visible": l.visible,
-                "locked": l.locked, "objects": per.get(i).copied().unwrap_or(0),
+                "frozen": l.frozen, "locked": l.locked, "objects": per.get(i).copied().unwrap_or(0),
             })
         })
         .collect();

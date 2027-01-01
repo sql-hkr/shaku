@@ -339,7 +339,7 @@ impl Ctx<'_> {
                 c.record("LAYER", "AcDbLayerTableRecord", c.layer_handles.get(id).copied(), own);
                 let o = &mut c.out;
                 o.g(2, c.names.layer(*id));
-                o.g(70, if l.locked { 4 } else { 0 });
+                o.g(70, i32::from(l.frozen) | i32::from(l.locked) << 2);
                 let aci = match l.color {
                     Color::Aci(i) => i,
                     Color::True(rgb) => nearest_aci(rgb),

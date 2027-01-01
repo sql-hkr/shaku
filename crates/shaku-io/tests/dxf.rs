@@ -619,3 +619,30 @@ fn settings_of_dimensions_come_back() {
         assert_eq!((DimStyle { decimals: 1, ..s.dim }, s.text_height), (dim, 3.5));
     }
 }
+
+#[test]
+fn frozen_layers_stay_frozen() {
+    let mut d = Document::new();
+    let t = d.tables_mut();
+    t.add_layer(Layer { frozen: true, color: Color::Aci(7), ..Layer::new("F") });
+    t.add_layer(Layer { visible: false, ..Layer::new("OFF") });
+    t.add_layer(Layer { visible: false, frozen: true, locked: true, ..Layer::new("ALL") });
+    d.add(Kind::Line { a: Vec2::ZERO, b: vec2(1., 1.) });
+    let state = |d: &Document| d.tables().layers.values().map(|l| (l.name.clone(), l.visible, l.frozen, l.locked)).collect::<Vec<_>>();
+    for f in [Format::Dxf, Format::DxfR12, Format::Shaku] {
+        assert_eq!(state(&load_bytes(&save_bytes(&d, f).unwrap(), None).unwrap().0), state(&d), "{f:?}");
+    }
+    for f in [Format::Dxf, Format::DxfR12] {
+        let g = groups(&d, f);
+        let at = g.iter().position(|(c, v)| *c == 2 && v == "F").unwrap();
+        let of = |code: i32| g[at..].iter().find(|(c, _)| *c == code).unwrap().1.trim().to_string();
+        assert_eq!((of(70), of(62)), ("1".into(), "7".into()), "{f:?}");
+    }
+    // JWW knows only hidden ones.
+    let (r, _) = load_bytes(&save_bytes(&d, Format::Jww).unwrap(), None).unwrap();
+    assert!(r.tables().layers.values().filter(|l| ["F", "OFF", "ALL"].iter().any(|n| l.name.ends_with(n))).all(|l| !l.visible));
+    // Files of older versions do not say anything about it.
+    let old = save_bytes(&Document::new(), Format::Shaku).unwrap();
+    assert!(!String::from_utf8(old.clone()).unwrap().contains("\"frozen\""));
+    assert!(load_bytes(&old, None).unwrap().0.tables().layers.values().all(|l| !l.frozen && l.visible));
+}

@@ -164,7 +164,7 @@ impl Ctx<'_> {
         let mut states = [[2u32; 16]; 16];
         for (id, l) in &t.layers {
             let (g, n) = self.slots[id];
-            states[g][n] = if !l.visible { 0 } else if l.locked { 1 } else { 2 };
+            states[g][n] = if !l.is_shown() { 0 } else if l.locked { 1 } else { 2 };
         }
         for g in 0..16 {
             // Every group needs a write layer, which is always visible: take one

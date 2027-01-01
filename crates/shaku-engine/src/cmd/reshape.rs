@@ -258,25 +258,37 @@ fn anchor(t: &Text, h: HAlign, v: VAlign) -> Vec2 {
 
 pub fn scale_text(io: &mut Io) -> Res {
     let ids = io.select(m!("Select objects"))?;
-    let now = io.doc.settings().text_height * io.doc.settings().scale;
-    // The justification point stays, which is what "Existing" means in AutoCAD.
-    let (h, k) = match io.ask(Want::Num, m!("Specify new height")).key("P", "Paper height").key("S", "Scale factor").default(input::fmt(now)).measure()? {
+    // Enter keeps the heights, so the prompt shows what they are.
+    let mut heights = ids.iter().filter_map(|i| if let Kind::Text(t) = &io.doc.get(*i)?.kind { Some(t.height) } else { None });
+    let first = heights.next();
+    let now = first.filter(|h| heights.all(|x| x == *h)).map_or("*".into(), input::fmt);
+    let base = super::annotate::ask_base(io)?;
+    let (h, k) = match io.ask(Want::Num, m!("Specify new height")).key("P", "Paper height").key("S", "Scale factor").default(now).measure()? {
         Input::Num(h) => (Some(positive(h)?), 1.0),
         Input::Key("P") => (Some(positive(io.ask(Want::Num, m!("Specify new paper height")).num(2.5)?)? * io.doc.settings().scale), 1.0),
         Input::Key(_) => (None, positive(io.ask(Want::Num, m!("Specify scale factor")).num(1.0)?)?),
-        _ => (Some(now), 1.0),
+        _ => (None, 1.0),
     };
-    texts(io, &ids, |t, _| t.height = h.unwrap_or(t.height * k))
+    texts(io, &ids, |t, _| {
+        let k = h.map_or(k, |h| h / t.height);
+        if let Some((halign, valign)) = base {
+            let fixed = rejustified(t, halign, valign).pos;
+            t.pos = fixed + (t.pos - fixed) * k;
+        }
+        t.height *= k;
+    })
+}
+
+/// The letters stay where they are, only their point moves.
+fn rejustified(t: &Text, halign: HAlign, valign: VAlign) -> Text {
+    let new = Text { halign, valign, ..t.clone() };
+    Text { pos: t.pos + (t.corners()[0] - new.corners()[0]), ..new }
 }
 
 pub fn justify_text(io: &mut Io) -> Res {
     let ids = io.select(m!("Select objects"))?;
     let (h, v) = super::annotate::ask_justify(io)?;
-    texts(io, &ids, |t, _| {
-        let new = Text { halign: h, valign: v, ..t.clone() };
-        // The letters stay where they are, only their point moves.
-        *t = Text { pos: t.pos + (t.corners()[0] - new.corners()[0]), ..new };
-    })
+    texts(io, &ids, |t, _| *t = rejustified(t, h, v))
 }
 
 pub fn text_case(io: &mut Io) -> Res {

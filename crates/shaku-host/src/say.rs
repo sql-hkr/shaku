@@ -164,7 +164,7 @@ pub fn summary(doc: &Document) -> String {
         .layers
         .iter()
         .map(|(i, l)| {
-            let state = [(*i == t.current_layer, "current"), (!l.visible, "hidden"), (l.locked, "locked")];
+            let state = [(*i == t.current_layer, "current"), (!l.visible, "hidden"), (l.frozen, "frozen"), (l.locked, "locked")];
             let mut v = vec![per.get(i).copied().unwrap_or(0).to_string(), format!("color {}", input::color_name(l.color))];
             if &*l.linetype != style::CONTINUOUS {
                 v.push(l.linetype.to_string());

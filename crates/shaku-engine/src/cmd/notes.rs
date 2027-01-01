@@ -197,8 +197,15 @@ pub fn dim_space(io: &mut Io) -> Res {
 
 pub fn dim_edit(io: &mut Io) -> Res {
     let a = io.ask(Want::Key, m!("Enter type of dimension editing")).key("H", "Home").key("N", "New").default("H".into()).get()?;
-    let new = if a == Input::Key("N") { own_text(io)? } else { None };
-    each_dim(io, |d| d.text = new.clone())
+    if a == Input::Key("N") {
+        let new = own_text(io)?;
+        return each_dim(io, |d| d.text = new.clone());
+    }
+    // Home moves texts back to their places, and Shaku never moves them away.
+    let ids = io.select(m!("Select objects"))?;
+    let n = ids.iter().filter(|i| io.doc.get(**i).is_some_and(|e| matches!(e.kind, Kind::Dimension(_)))).count();
+    io.say(m!("The texts of {} dimensions are in their places already. N \"<>\" takes back a typed text.", n));
+    Ok(())
 }
 
 /// Dimensions made before the style was changed take it on.

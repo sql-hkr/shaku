@@ -462,6 +462,82 @@ fn layers_by_pointing() {
 }
 
 #[test]
+fn off_is_not_frozen() {
+    // One line each on 0, a (off), b (frozen), c (locked).
+    let start = "LINE 0,0 10,0\nLAYER M a\nLINE 0,5 10,5\nLAYER M b\nLINE 0,9 10,9\nLAYER M c\nLINE 0,12 10,12\nLAYER S 0\nLAYER OFF a\nLAYER F b\nLAYER LO c\n";
+    // Of a, b and d, which is as it was made: is it on, is it frozen.
+    let state = |script: &str| {
+        let s = run(&format!("LAYER N d\n{start}{script}"));
+        let t = s.doc.tables();
+        ["a", "b", "d"].map(|n| t.layer(t.layer_by_name(n).unwrap())).map(|l| (l.visible, l.frozen))
+    };
+    let (new, off, frozen, both) = ((true, false), (false, false), (true, true), (false, true));
+    assert_eq!(state(""), [off, frozen, new]);
+    assert_eq!(state("LAYER F *"), [both, frozen, frozen]);
+    assert_eq!(state("LAYER T *"), [off, new, new]);
+    assert_eq!(state("LAYER ON *"), [new, frozen, new]);
+    assert_eq!(state("LAYER OFF a,b,d"), [off, both, off]);
+    assert_eq!(state("LAYON"), [new, frozen, new]);
+    assert_eq!(state("LAYTHW"), [off, new, new]);
+    let on_d = "LAYER S d\nLINE 0,20 10,20\nLAYER S 0\n";
+    assert_eq!(state(&format!("{on_d}LAYFRZ #5")), [off, frozen, frozen]);
+    assert_eq!(state(&format!("{on_d}LAYOFF #5")), [off, frozen, off]);
+    assert_eq!(state("LAYERSTATE S x\nLAYTHW\nLAYON\nLAYERSTATE R x"), [off, frozen, new]);
+
+    let mut s = run(start);
+    // The current layer and a frozen one exclude each other.
+    for no in ["LAYER F 0", "LAYFRZ #1", "LAYER S b", "LAYER M b"] {
+        assert!(s.script(no).is_err(), "{no}");
+        s.cancel();
+    }
+    assert_eq!(s.doc.tables().layer(s.doc.tables().current_layer).name, "0");
+    // What is off is moved along with ALL, what is frozen or locked stays.
+    s.script("MOVE ALL _ 0,0 100,0").unwrap();
+    let x: Vec<f64> = s.doc.iter().map(|(_, e)| e.kind.bbox().min.x).collect();
+    assert_eq!(x, [100., 100., 0., 0.]);
+    // A layer state with a frozen layer that is current by now.
+    let mut s = run("LAYER N a\nLAYER F a\nLAYERSTATE S x\nLAYTHW\nLAYER S a\nLAYERSTATE R x");
+    let t = s.doc.tables();
+    assert!(!t.layer(t.current_layer).frozen && said(&s, "cannot be frozen"));
+    s.script("LINE 0,0 1,1").unwrap();
+    assert!(s.doc.extents().max.near(vec2(1., 1.), 1e-9));
+}
+
+#[test]
+fn only_what_was_asked_changes() {
+    // Home moves texts back; a typed one stays until N takes it back.
+    let dim = "DIMLINEAR 0,0 100,0 T \"3-<>\" 50,20\n";
+    assert_eq!(dims(&run(&format!("{dim}DIMEDIT H ALL _")))[0].0, "3-100");
+    assert_eq!(dims(&run(&format!("{dim}DIMEDIT N \"<>\" ALL _")))[0].0, "100");
+
+    let two = "TEXT 0,0 5 0 \"a\"\nTEXT 0,20 8 0 \"b\"\n";
+    let heights = |c: &str| kinds(&run(&format!("{two}{c}"))).iter().map(|k| if let Kind::Text(t) = k { (t.height, t.pos) } else { panic!() }).collect::<Vec<_>>();
+    let (a, b) = (Vec2::ZERO, vec2(0., 20.));
+    assert_eq!(heights("SCALETEXT ALL _ _"), [(5., a), (8., b)]);
+    assert_eq!(heights("SCALETEXT ALL _ _ S 2"), [(10., a), (16., b)]);
+    assert_eq!(heights("SCALETEXT ALL _ E 10"), [(10., a), (10., b)]);
+    // Right: it grows to the left by its own width.
+    let ends = |c: &str| { let b = run(&format!("TEXT 0,0 5 0 \"ab\"\n{c}")).doc.extents(); (b.min, b.max) };
+    let (was, now) = (ends(""), ends("SCALETEXT ALL _ BR S 2"));
+    assert!(now.1.near(vec2(was.1.x, was.0.y + 2. * (was.1.y - was.0.y)), 1e-9) && close(now.0.x, 2. * was.0.x - was.1.x), "{was:?} {now:?}");
+    let now = ends("SCALETEXT ALL _ MC S 3");
+    assert!(((now.0 + now.1) / 2.).near((was.0 + was.1) / 2., 1e-9));
+
+    // Enter keeps every value, also where the objects differ.
+    let red = "LAYER M a\nLINE 0,0 9,0\nLINE 0,5 9,5\nCHPROP #1 _ C 1 LT CENTER S 3 LW 0.5 _\nLAYER S 0\n";
+    let props = |c: &str| run(&format!("{red}{c}")).doc.iter().map(|(_, e)| e.props.clone()).collect::<Vec<_>>();
+    assert_eq!(props("CHPROP #1 _ C _ LA _ LT _ S _ LW _ _"), props(""));
+    assert_eq!(props("CHPROP ALL _ C _ LA _ LT _ S _ LW _ _"), props(""));
+    assert_eq!(props("CHPROP ALL _ C _ S 2 _").iter().map(|p| (p.color, p.ltscale)).collect::<Vec<_>>(), [(Color::Aci(1), 2.), (Color::ByLayer, 2.)]);
+
+    // The look of an object, not the group it is in.
+    let s = run("LINE 0,0 9,0\nLINE 0,5 9,5\nLINE 0,9 9,9\nLINE 0,12 9,12\nCHPROP #1 _ C 1 _\nGROUP #1 #2 _\nGROUP #3 #4 _\nUNGROUP #4 _\nMATCHPROP #1 #3 _\nMATCHPROP #3 #2 _");
+    let p = |i: Id| s.doc.get(i).unwrap().props.clone();
+    assert!(p(3).color == Color::Aci(1) && p(3).group.is_none());
+    assert!(p(2).group.is_some() && p(2).group == p(1).group);
+}
+
+#[test]
 fn many_objects_at_once() {
     use fields::{Field, common, set};
     let mut s = run("TEXT 0,0 5 0 a\nTEXT 0,9 7 0 b\nCIRCLE 0,0 3\nCIRCLE 0,0 3");
@@ -1177,7 +1253,7 @@ fn texts_in_order() {
     // From the top down.
     assert_eq!(after("TCOUNT ALL _ Y 10 5 O"), ["15", "10"]);
     assert_eq!(after("TCOUNT #1 #2 _ S 1 1 S").len(), 2);
-    let s = run(&format!("{t}SCALETEXT ALL _ 10\nTORIENT ALL _ 90"));
+    let s = run(&format!("{t}SCALETEXT ALL _ E 10\nTORIENT ALL _ 90"));
     assert!(kinds(&s).iter().all(|k| matches!(k, Kind::Text(t) if t.height == 10. && close(t.rotation, std::f64::consts::FRAC_PI_2))));
     // The words stay where they are.
     let before = run(t).doc.extents();

@@ -14,7 +14,7 @@ mod select;
 mod shapes;
 
 pub use layout::next_name;
-pub use manage::{Clip, PAPERS, attach_block, delete_layer, describe, drawing};
+pub use manage::{Clip, PAPERS, attach_block, delete_layer, describe, drawing, set_current};
 pub use schematic::part_rows;
 
 use crate::i18n::tr;
@@ -221,7 +221,7 @@ pub static COMMANDS: &[Command] = &[
     c("TEXT", &["DT", "文字", "文字記入"], Annotate, "Single line text", "[J L|C|R|TL|TC|TR|ML|MC|MR|BL|BC|BR] point height angle \"text\"", annotate::text),
     c("MTEXT", &["T", "MT", "複数行文字", "段落文字", "マルチテキスト"], Annotate, "Multiline text", "corner [H height] [J TL|MC|…] [R angle] corner|W width \"line\" \"line\" …; wraps at the width", annotate::mtext),
     c("TEXTEDIT", &["ED", "文字編集", "DDEDIT", "TEDIT"], Annotate, "Edit text", "pick \"text\"", annotate::edit_text),
-    c("SCALETEXT", &["文字尺度変更"], Annotate, "Scale text", "select _ height | select _ P paper_mm | select _ S factor", reshape::scale_text),
+    c("SCALETEXT", &["文字尺度変更"], Annotate, "Scale text", "select _ E|BL|MC|… height | … P paper_mm | … S factor (E keeps the point of each text)", reshape::scale_text),
     c("JUSTIFYTEXT", &["文字位置合わせ"], Annotate, "Justify text", "select _ L|C|R|TL|TC|…", reshape::justify_text),
     c("TXT2MTXT", &["文字を結合"], Annotate, "Combine text", "select _", reshape::text_to_mtext),
     c("TCASE", &["大文字小文字変更"], Annotate, "Change text case", "select _ U|L|S|T|O", reshape::text_case),
@@ -241,7 +241,7 @@ pub static COMMANDS: &[Command] = &[
     c("DIMARC", &["DAR", "弧長寸法", "弧長寸法記入"], Annotate, "Arc length dimension", "pick [T \"text\"] position", notes::dim_arc),
     c("QDIM", &["クイック寸法", "クイック寸法記入"], Annotate, "Quick dimension", "select _ [C|B|O|R|D] position (continuous, baseline, ordinate, radius, diameter)", notes::quick_dim),
     c("DIMSPACE", &["寸法線間隔"], Annotate, "Dimension space", "pick_base select _ spacing|A", notes::dim_space),
-    c("DIMEDIT", &["DED", "寸法編集"], Annotate, "Edit dimension text", "N \"text\" select _ (<> is the value) | H select _", notes::dim_edit),
+    c("DIMEDIT", &["DED", "寸法編集"], Annotate, "Edit dimension text", "N \"text\" select _ (<> is the value, alone it takes the own text back)", notes::dim_edit),
     c("DIMTEDIT", &["DIMTED", "寸法値位置変更"], Annotate, "Move dimension", "pick position", notes::dim_move),
     c("CENTERMARK", &["中心マーク"], Annotate, "Center mark", "pick …", notes::center_mark),
     c("CENTERLINE", &["中心線"], Annotate, "Centerline", "pick_line pick_line", notes::center_line_between),
@@ -250,17 +250,19 @@ pub static COMMANDS: &[Command] = &[
     c("TABLE", &["TB", "表"], Annotate, "Table", "[H row_height] [W width,width,…] upper_left_corner \"cell|cell\" \"cell|cell\" … _ (one per row, heading first)", annotate::table),
     c("FRAME", &["図枠"], Annotate, "Sheet frame", "\"title\" \"number\" \"author\"", annotate::frame),
 
-    c("LAYER", &["LA", "レイヤ", "レイヤー", "画層", "画層管理"], Layer, "Layer properties", "M name (make, use) | N name,name (make) | S name (use) | C color names | LT linetype names | LW weight names | ON|OFF|LO|U|DEL names | R old new", manage::layer),
+    c("LAYER", &["LA", "レイヤ", "レイヤー", "画層", "画層管理"], Layer, "Layer properties", "M name (make, use) | N name,name (make) | S name | C color names | LT linetype names | LW weight names | ON|OFF|F|T|LO|U|DEL names | R old new", manage::layer),
     c("ISOLATEOBJECTS", &["ISOLATE", "オブジェクト選択表示", "選択表示"], Layer, "Isolate objects", "select _", select::isolate_objects),
     c("HIDEOBJECTS", &["オブジェクト非表示"], Layer, "Hide objects", "select _", select::hide_objects),
     c("UNISOLATEOBJECTS", &["UNISOLATE", "UNHIDE", "オブジェクト選択表示終了", "選択表示終了"], Layer, "End object isolation", "", select::show_objects),
     c("LAYISO", &["レイヤー分離", "画層選択表示"], Layer, "Isolate layers", "select _", select::isolate),
     c("LAYUNISO", &["レイヤー分離解除", "画層選択表示解除"], Layer, "Unisolate layers", "", select::unisolate),
-    c("LAYOFF", &["レイヤー非表示", "画層非表示", "LAYFRZ", "画層フリーズ"], Layer, "Turn off layers of objects", "select _", select::hide),
+    c("LAYOFF", &["レイヤー非表示", "画層非表示"], Layer, "Turn off layers of objects", "select _", select::hide),
+    c("LAYFRZ", &["画層フリーズ"], Layer, "Freeze layers of objects", "select _", select::freeze),
     c("LAYLCK", &["レイヤーロック", "LAYLOCK", "画層ロック"], Layer, "Lock layers of objects", "select _", select::lock),
     c("LAYULK", &["レイヤーロック解除", "LAYUNLOCK", "画層ロック解除"], Layer, "Unlock the layer of an object", "pick", select::unlock),
     c("LAYMCUR", &["現在層にする", "現在画層を変更"], Layer, "Make object's layer current", "pick", select::make_current),
-    c("LAYON", &["LAYTHW", "全画層表示", "全画層フリーズ解除"], Layer, "Turn all layers on", "", organize::all_on),
+    c("LAYON", &["全画層表示"], Layer, "Turn all layers on", "", organize::all_on),
+    c("LAYTHW", &["全画層フリーズ解除"], Layer, "Thaw all layers", "", organize::thaw_all),
     c("LAYMCH", &["指定画層に移動"], Layer, "Match layer", "select _ pick|N name", organize::match_layer),
     c("LAYCUR", &["現在画層に移動"], Layer, "Change to current layer", "select _", organize::to_current_layer),
     c("COPYTOLAYER", &["指定画層に複写"], Layer, "Copy to layer", "select _ pick|N name _|base target", organize::copy_to_layer),

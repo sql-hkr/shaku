@@ -8,30 +8,50 @@ use std::sync::Arc;
 
 pub fn ask_color(io: &mut Io, default: Color) -> Res<Color> {
     let s = io.text(m!("Color (1-255, name, #rrggbb, BYLAYER)"), &input::color_name(default))?;
-    input::color(&s).ok_or_else(|| Stop::Fail(m!("Unknown color: {}", s)))
+    color_named(&s)
+}
+
+pub fn color_named(s: &str) -> Res<Color> {
+    input::color(s).ok_or_else(|| Stop::Fail(m!("Unknown color: {}", s)))
 }
 
 pub fn ask_layer(io: &mut Io) -> Res<LayerId> {
     let s = io.text(m!("Layer name"), &io.doc.tables().layer(io.doc.tables().current_layer).name.clone())?;
-    io.doc.tables().layer_by_name(&s).ok_or_else(|| Stop::Fail(m!("No such layer: {}", s)))
+    layer_named(io, &s)
+}
+
+pub fn layer_named(io: &Io, s: &str) -> Res<LayerId> {
+    io.doc.tables().layer_by_name(s).ok_or_else(|| Stop::Fail(m!("No such layer: {}", s)))
 }
 
 pub fn ask_linetype(io: &mut Io) -> Res<LinetypeRef> {
+    let s = io.text(linetypes(io), "BYLAYER")?;
+    linetype_named(io, &s)
+}
+
+pub fn linetypes(io: &Io) -> i18n::Msg {
     let names: Vec<String> = io.doc.tables().linetypes.iter().map(|l| l.name.to_string()).collect();
-    let s = io.text(m!("Linetype (BYLAYER, {})", names.join(", ")), "BYLAYER")?;
+    m!("Linetype (BYLAYER, {})", names.join(", "))
+}
+
+pub fn linetype_named(io: &Io, s: &str) -> Res<LinetypeRef> {
     if s.eq_ignore_ascii_case("BYLAYER") {
         return Ok(LinetypeRef::ByLayer);
     }
-    let l = io.doc.tables().linetype(&s).ok_or_else(|| Stop::Fail(m!("Unknown linetype: {}", s)))?;
+    let l = io.doc.tables().linetype(s).ok_or_else(|| Stop::Fail(m!("Unknown linetype: {}", s)))?;
     Ok(LinetypeRef::Named(l.name.clone()))
 }
 
 pub fn ask_weight(io: &mut Io) -> Res<Option<u16>> {
     let s = io.text(m!("Lineweight in mm (0-2.11, BYLAYER)"), "BYLAYER")?;
+    weight_named(&s)
+}
+
+pub fn weight_named(s: &str) -> Res<Option<u16>> {
     if s.eq_ignore_ascii_case("BYLAYER") {
         return Ok(None);
     }
-    match input::number(&input::normalize(&s)) {
+    match input::number(&input::normalize(s)) {
         Some(v) if (0.0..=2.11).contains(&v) => Ok(Some((v * 100.0).round() as u16)),
         _ => Err(Stop::Fail(m!("Not a number: {}", s))),
     }
@@ -56,8 +76,9 @@ pub fn layer(io: &mut Io) -> Res {
             .key("LO", "Lock")
             .key("U", "Unlock")
             .key("DEL", "Delete")
-            // Freezing is the same as hiding here.
-            .quiet(&["L", "UN", "F", "T"])
+            .key("F", "Freeze")
+            .key("T", "Thaw")
+            .quiet(&["L", "UN"])
             .enter()
             .get()?;
         let Input::Key(k) = a else { return Ok(()) };
@@ -70,13 +91,13 @@ pub fn layer(io: &mut Io) -> Res {
                     let old = io.doc.tables().layer_by_name(&s);
                     let id = old.unwrap_or_else(|| io.doc.tables_mut().add_layer(Layer::new(s)));
                     if k == "M" {
-                        io.doc.tables_mut().current_layer = id;
+                        set_current(io.doc, id).map_err(Stop::Fail)?;
                     }
                 }
             }
             "S" => {
                 let id = ask_layer(io)?;
-                io.doc.tables_mut().current_layer = id;
+                set_current(io.doc, id).map_err(Stop::Fail)?;
             }
             "R" => {
                 let id = ask_layer(io)?;
@@ -107,9 +128,17 @@ pub fn layer(io: &mut Io) -> Res {
                 let ids = ask_layers(io)?;
                 with(io, &ids, |l| l.weight = w);
             }
-            "ON" | "OFF" | "F" | "T" => {
+            "ON" | "OFF" => {
                 let ids = ask_layers(io)?;
-                with(io, &ids, |l| l.visible = matches!(k, "ON" | "T"));
+                with(io, &ids, |l| l.visible = k == "ON");
+            }
+            "F" => {
+                let ids = ask_layers(io)?;
+                freeze(io, ids)?;
+            }
+            "T" => {
+                let ids = ask_layers(io)?;
+                with(io, &ids, |l| l.frozen = false);
             }
             _ => {
                 let ids = ask_layers(io)?;
@@ -118,6 +147,31 @@ pub fn layer(io: &mut Io) -> Res {
         }
         io.keep();
     }
+}
+
+/// New objects on a frozen layer could not be seen.
+pub fn set_current(doc: &mut Document, id: LayerId) -> Result<(), i18n::Msg> {
+    if doc.tables().layer(id).frozen {
+        return Err(m!("A frozen layer cannot be made current: {}", doc.tables().layer(id).name));
+    }
+    doc.tables_mut().current_layer = id;
+    Ok(())
+}
+
+/// All but the current one.
+pub fn freeze(io: &mut Io, mut ids: Vec<LayerId>) -> Res {
+    let t = io.doc.tables();
+    let cur = t.current_layer;
+    if ids.contains(&cur) {
+        let no = m!("The current layer cannot be frozen: {}", t.layer(cur).name);
+        ids.retain(|i| *i != cur);
+        if ids.is_empty() {
+            return Err(Stop::Fail(no));
+        }
+        io.say(no);
+    }
+    with(io, &ids, |l| l.frozen = true);
+    Ok(())
 }
 
 pub fn with(io: &mut Io, ids: &[LayerId], f: impl Fn(&mut Layer)) {

@@ -1,6 +1,6 @@
 //! Layers of whole sets of objects, groups, blocks and names.
 use super::draw::positive;
-use super::manage::{Clip, ask_layer, block_name, block_name_or, clip, clip_of};
+use super::manage::{Clip, ask_layer, block_name, block_name_or, clip, clip_of, set_current};
 use super::select::layers_of;
 use crate::io::*;
 use crate::{Request, input, m};
@@ -14,6 +14,13 @@ pub fn all_on(io: &mut Io) -> Res {
     let t = io.doc.tables_mut();
     let n = t.layers.values_mut().filter(|l| !l.visible).map(|l| l.visible = true).count();
     io.say(m!("Showed {} layers", n));
+    Ok(())
+}
+
+pub fn thaw_all(io: &mut Io) -> Res {
+    let t = io.doc.tables_mut();
+    let n = t.layers.values_mut().filter(|l| l.frozen).map(|l| l.frozen = false).count();
+    io.say(m!("Thawed {} layers", n));
     Ok(())
 }
 
@@ -127,10 +134,10 @@ pub fn merge_layers(io: &mut Io) -> Res {
     if from.is_empty() {
         return Err(Stop::Fail(m!("Nothing to merge")));
     }
-    let n = relayer(io.doc, &from, Some(to));
     if from.contains(&io.doc.tables().current_layer) {
-        io.doc.tables_mut().current_layer = to;
+        set_current(io.doc, to).map_err(Stop::Fail)?;
     }
+    let n = relayer(io.doc, &from, Some(to));
     // Layer 0 stays, as there has to be one.
     from.remove(&LayerId(0));
     drop_layers(io, &from);
@@ -144,6 +151,13 @@ fn restore(io: &mut Io, old: &BTreeMap<LayerId, Layer>) {
         if let Some(o) = old.get(i) {
             *l = Layer { name: l.name.clone(), ..o.clone() };
         }
+    }
+    // Another one may be current by now.
+    let t = io.doc.tables_mut();
+    if let Some(l) = t.layers.get_mut(&t.current_layer).filter(|l| l.frozen) {
+        l.frozen = false;
+        let name = l.name.clone();
+        io.say(m!("The current layer cannot be frozen: {}", name));
     }
 }
 

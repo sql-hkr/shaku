@@ -776,7 +776,7 @@ impl Session {
     }
 
     fn finish_selection(&mut self) {
-        let mut ids: Vec<Id> = self.selection.iter().copied().filter(|i| self.doc.get(*i).is_some_and(|e| self.doc.is_editable(*i, e))).collect();
+        let mut ids: Vec<Id> = self.selection.iter().copied().filter(|i| self.doc.get(*i).is_some_and(|e| self.doc.can_change(*i, e))).collect();
         // Copies are made in this order and cover each other like the originals.
         ids.sort_by_key(|i| self.doc.place(*i));
         self.previous = self.selection.clone();
@@ -942,8 +942,8 @@ impl Session {
             return;
         }
         let ids: Vec<Id> = match w.to_uppercase().as_str() {
-            "ALL" => d.iter().filter(|(i, e)| d.is_editable(*i, e)).map(|(i, _)| i).collect(),
-            "L" | "LAST" => d.last_id().into_iter().collect(),
+            "ALL" => d.iter().filter(|(i, e)| d.can_change(*i, e)).map(|(i, _)| i).collect(),
+            "L" | "LAST" => d.last_id().filter(|i| d.get(*i).is_some_and(|e| d.is_visible(*i, e))).into_iter().collect(),
             "P" | "PREVIOUS" => self.previous.iter().copied().collect(),
             "SIM" => filter::similar(d, self.selection.iter().copied()),
             "INV" => {
