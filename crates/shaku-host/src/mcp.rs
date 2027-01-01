@@ -21,27 +21,29 @@ const INSTRUCTIONS: &str = "Shaku is a 2D CAD program: architecture, mechanics, 
 Send a whole drawing in one or two `draw` calls with look: \"all\", mend what the reply reports, then `save`. The reply names new objects and lists mistakes, so there is no need to list or check again.";
 
 /// Everything most drawings need, so that nobody has to ask first.
-const DRAW: &str = r#"Draw and edit: one command per line, answers separated by blanks in the order given. The reply lists what changed and the mistakes there are now. After an error the lines before it are kept: send only the rest. One call is one undo step.
-Millimetres at real size, x right, y up, degrees counter-clockwise. Point: x,y | @dx,dy | @length<angle | by name: #12.mid, MC1.2 (pin 2 of device MC1), PL1.b@0,-5. After the dot: c l r t b tl tr bl br (box), s e m (start, end, middle), 1 2 … (pins); MC1.2.x is one coordinate for sums: MC1.2.x+10,50. `name: COMMAND …` labels what a line draws. all.c and sheet.c work too.
-Select: ALL | L (last) | #12 | #4-9,12 | tag | label | W x,y x,y (inside) | C x,y x,y (touching), several if needed, then _ (which is Enter). "Quotes" around texts with blanks, \n breaks a line, ; starts a comment.
-Calculate and repeat: `w = 910*4` names a number, a point or a "text"; {…} puts a calculation anywhere, in texts and labels too: {w/2} {p.x} {MC1.2.x+10} {i:02} {h/1000:.2} {w:,}. `FOR i IN 0..5: c{i}: CIRCLE {i*w},0 300` repeats one command, and several like this:
+const DRAW: &str = r#"Draw and edit: one command per line, answers separated by blanks in the order given. After an error the lines before it are kept: send only the rest.
+Millimetres at real size, x right, y up, degrees counter-clockwise. Point: x,y | @dx,dy | @length<angle | by name: #12.mid, MC1.2 (pin 2 of device MC1), PL1.b@0,-5. After the dot: c l r t b tl tr bl br (box), s e m (start, end, middle), 1 2 … (pins); .x .y for sums: MC1.2.x+10,50. `name: COMMAND …` labels what a line draws. all.c and sheet.c work too.
+Select: ALL | L (last) | #12 | #4-9,12 | tag | label | W x,y x,y (inside) | C x,y x,y (touching), several if needed, then _ (which is Enter). "Quotes" around texts with blanks, \n breaks a line.
+Calculate and repeat: `w = 910*4` names a number, a point or a "text"; {…} puts a calculation anywhere, in texts and labels too: {p.x+10} {i:02} {h/1000:.2} {w:,}. `FOR i IN 0..5: c{i}: CIRCLE {i*w},0 300` repeats one command, and several like this:
 FOR x,name IN 0,LDK {w},"Bed room":
   LINE {x},0 {x},5460
   TEXT MC {x+w/2},2730 250 0 "{name}"
 END
-After IN: numbers, words, ranges first..last or first..last..step, or several values each as here. + - * / % ^ ( ) sqrt sin cos tan atan2 min max round floor ceil abs pi. Names stay for later calls. A loop with a mistake is taken back whole.
+After IN, with blanks between them: values, ranges first..last or first..last..step, or several values each as here. ^ is power; sqrt sin atan2 min round pi …, in degrees. Names stay for later calls. A loop with a mistake is taken back whole.
 Set DWGSCALE and PAPER first; heights of texts are real size (2.5 mm on paper at 1:100 is 250), symbols and dimensions follow the scale.
 DWGSCALE 100 / PAPER A3 (or width,height) / FRAME "title" "number" "author" (10 mm inside the sheet, title block 120x24 mm lower right) / LANG ja (words in parts lists and frames)
-Input is in the order of AutoCAD's command line (-LAYER, -HATCH, -ARRAY, -INSERT).
-LAYER M walls C 3 walls LT CENTER walls LW 0.5 walls (M makes and uses it, S name goes back) — colors 1 red 2 yellow 3 green 4 cyan 5 blue 6 magenta 7 white
-LINE p p … [C] / PLINE p p … [C] / RECTANG p p / CIRCLE center r / ARC start through end / ELLIPSE axis_end axis_end other_half / HATCH [P ANSI31 scale angle | P SOLID] inside_point / TEXT [MC] point height angle "text" / MTEXT corner [H height] corner "long text" (wrapped) / TABLE top_left "a|b" "1|2" … _ (heading first)
-MLINE [S 150] p p … [C] walls by centre line / WALLJOIN corner corner joins walls in this window / DOOR point_on_wall width N|S|E|W (opens to) N|S|E|W (hinge end) / WINDOW point_on_wall width; both cut the wall
+Input is in the order of AutoCAD's command line.
+LAYER M walls C 3 walls LT CENTER walls LW 0.5 walls (M makes and uses it, S name goes back) — linetypes CENTER DASHED DOT PHANTOM
+LINE p p … [C], so PLINE / RECTANG p p / CIRCLE center r / ARC start through end / HATCH [P ANSI31 scale angle | P SOLID] inside_point / TEXT [MC] point height angle "text" / MTEXT corner [H height] corner "long text" (wrapped) / TABLE top_left "a|b" "1|2" … _ (heading first)
+MLINE [S 150] p p … [C] walls by centre line / WALLJOIN corner corner joins the walls that meet in this box / DOOR point_on_wall width N|S|E|W (opens to) N|S|E|W (hinge end) / WINDOW point_on_wall width; both cut the wall
 DIMLINEAR p1 p2 position / DIMCONTINUE p … / DIM #12 position (radius, diameter or length) / LEADER tip p … _ "text"
-MOVE select _ from to / COPY select _ from to … / ROTATE select _ base angle / MIRROR select _ p p N / ARRAY select _ R rows columns row_spacing column_spacing / ARRAY select _ P center count 360 Y / OFFSET distance pick side / TRIM part_to_remove … / FILLET R 5 pick pick / ERASE select _
+MOVE select _ from to, so COPY / ROTATE select _ base angle / MIRROR select _ p p N / ARRAY select _ R rows columns row_spacing column_spacing / ARRAY select _ P center count 360 Y / OFFSET distance pick side / TRIM part_to_remove … / FILLET R 5 pick pick
 CIRCUIT top_left width_mm first_number "rung" "rung" … draws a sequence circuit, wired: "PB_B:PB2 (PB_A:PB1 | A:MC1) THR_B:THR1 COIL:MC1" "A:MC1 PL:PL1". SYMBOL:TAG in series, ( | ) in parallel, the last device is the load; about 30 mm of width per device, 15 mm of height per rung and branch, 5 between rungs. A = NO contact, B = NC contact, PB_A PB_B push buttons, EMG, THR_B thermal relay, TLR timer coil, COIL, PL lamp.
 SYMBOL id [T tag] [R angle] point / WIRE MC1.2 PL1.1 (right angles) / WIRENUM 1 numbers the wires / COILREF coil and contact references / PARTS top_left (list 166 mm wide)
-CURSOR p [H heading] [T turn] is a place of your own that stays between calls; the reply tells what the last one touches and how far it is to the next objects. Seen from it: ^ahead,left | ^100 | ^d<angle | ^ itself | ^F ^L ^B ^R the next object there (front left back right); as an angle ^ is the heading, ^90 a quarter left. The same lines after `CURSOR ^2000 T 90` are drawn there, turned (RECTANG ^ R ^ ^900,600).
-`help` has the other commands and symbols; LAYOUT, MVIEW: sheets of several scales."#;
+`help` has the other commands and symbols; LAYOUT, MVIEW: sheets of several scales; CURSOR: points ahead, left and right of a place."#;
+
+/// Too long for `DRAW`, which everybody pays for; `help` tells it to who asks.
+const CURSOR: &str = "CURSOR p [H heading] [T turn] is a place of your own that stays between calls; the reply tells what the last one touches and how far it is to the next objects. Seen from it: ^ahead,left | ^100 | ^d<angle | ^ itself | ^F ^L ^B ^R the next object there (front left back right); as an angle ^ is the heading, ^90 a quarter left. The same lines after `CURSOR ^2000 T 90` are drawn there, turned (RECTANG ^ R ^ ^900,600). `look` and `list` take \"cursor\" for what is around it.";
 
 pub struct Server {
     session: Session,
@@ -718,7 +720,10 @@ fn help(topic: &str) -> Answer {
             None => COMMANDS.iter().filter(usable).filter(has).collect(),
         };
         out.extend(commands.iter().map(|c| format!("{} {} — {}", c.name, c.usage, c.label)));
-        if exact.is_some() {
+        if let Some(c) = exact {
+            if c.name == "CURSOR" {
+                out.push(CURSOR.into());
+            }
             continue;
         }
         let v = symbols_like(q);
@@ -739,28 +744,32 @@ fn help(topic: &str) -> Answer {
 
 fn tools() -> Vec<Value> {
     let tool = |name: &str, about: &str, props: Value, required: &[&str], reads: bool| {
+        let mut hints = json!({"readOnlyHint": reads, "openWorldHint": false});
+        if !reads {
+            hints["destructiveHint"] = matches!(name, "save" | "open").into();
+        }
         json!({
             "name": name,
             "description": about,
             "inputSchema": {"type": "object", "properties": props, "required": required, "additionalProperties": false},
-            "annotations": {"readOnlyHint": reads, "destructiveHint": matches!(name, "save" | "open"), "openWorldHint": false},
+            "annotations": hints,
         })
     };
     let s = |d: &str| json!({"type": "string", "description": d});
     let yes = |d: &str| json!({"type": "boolean", "description": d});
     let whole = |d: &str| json!({"type": "integer", "description": d});
-    let what = "all (default), sheet, model, a layout by name, changed (last call), selected (by the user in the window), cursor (around it), #12, #1-9, a tag, a label, or x0,y0 x1,y1";
-    let size = whole("Longer side in pixels; 900 (default) shows a whole sheet, for details look at a part");
+    let what = "all (default), sheet, model, a layout by name, changed (last call), selected (by the user in the window), #12, #1-9, a tag, a label, or x0,y0 x1,y1";
+    let size = whole("Longer side in pixels, default 900");
     vec![
-        tool("draw", DRAW, json!({"commands": s("One per line"), "look": s("Also return a picture: all, sheet, changed, or as for `look`"), "size": whole("As for look")}), &["commands"], false),
+        tool("draw", DRAW, json!({"commands": s("One per line"), "look": s("Also return a picture, as for `look`"), "size": whole("As for look")}), &["commands"], false),
         tool("look", "Picture of the drawing or a part of it.", json!({
-            "what": s(what), "size": size, "ids": yes("Write the #ids on the objects"), "paper": yes("White background"),
+            "what": s(what), "size": size, "ids": yes("Show the #ids"), "paper": yes("White background"),
         }), &[], true),
         tool("list", "Scale, sheet, layers, and the objects with ids and coordinates.", json!({
-            "what": s("As for look"), "type": s("line, polyline, circle, arc, text, dimension, insert (symbols), hatch …"), "layer": s("Only this layer"),
+            "what": s("As for look"), "type": s("circle, text, dimension, insert (symbols) …"), "layer": {"type": "string"},
             "offset": whole("Skip so many"), "limit": whole("Default 100; 0 for the summary alone"),
         }), &[], true),
-        tool("check", "All mistakes in the drawing: loose wires and pins, contacts without coil, texts that overlap, lines that miss each other, objects off the sheet.", json!({}), &[], true),
+        tool("check", "All mistakes in the drawing, also those already told.", json!({}), &[], true),
         tool("help", "Commands with the order of their answers, and symbols with their pins.", json!({"topic": s("A command, a word in English or Japanese, or \"symbols\"; several with commas. Empty: all commands")}), &[], true),
         tool("open", "Open a .shaku, .jww (Jw_cad), .dxf or .dwg file, or an empty drawing.", json!({"path": s("Leave out for an empty drawing"), "discard": yes("Throw away unsaved changes")}), &[], false),
         tool("save", "Write .shaku, .jww, .dxf, .pdf, .svg or .png, as the extension says.", json!({

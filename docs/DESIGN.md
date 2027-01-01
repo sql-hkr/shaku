@@ -442,6 +442,7 @@ It drives the same command engine as the GUI. The design centres on AI doing mos
 What an AI pays for is the text it reads, the text it writes and the number of round trips. These rules keep them low:
 
 - **Eight tools.** The common commands are in the description of `draw`, so an AI can draw without fetching a list first.
+  Everybody pays for that text in every conversation, so what few drawings need, such as the cursor, is told by `help` instead.
 - **Draw, check and look in one go.** One reply of `draw` has the objects added, changed and deleted, the problems that are new and, if asked for, a picture.
 - **Go on from the line that failed.** Everything before that line stays, and the reply gives the reason, the right way to write it and similar names.
 - **No coordinates to work out.** Points can be named (`MC1.2`, `#12.mid`, `room.tl@0,-500`). Circuits and doors are drawn as units of meaning.

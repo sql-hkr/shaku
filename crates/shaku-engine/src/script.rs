@@ -195,10 +195,11 @@ impl Session {
                     }
                     // The last one may be off by a rounding error.
                     out.extend((0..=(turns + 1e-6).floor() as i64).map(|i| vec![Var::Num(a + i as f64 * step)]));
-                } else if w.split(',').count() > 2 && !w.starts_with('"') {
-                    return Err(m!("Put blanks between the values: {}", w));
                 } else {
-                    out.push(vec![one(w)]);
+                    // Two with a comma are a point, more of them can only be a list.
+                    let v = vars::parts(w, |c| c == ',');
+                    let v = if v.len() > 2 { v } else { vec![w] };
+                    out.extend(v.into_iter().map(|s| vec![one(s)]));
                 }
             } else {
                 let v: Vec<Var> = vars::parts(w, |c| c == ',').into_iter().map(one).collect();

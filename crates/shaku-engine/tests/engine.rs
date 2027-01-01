@@ -579,6 +579,7 @@ fn values_and_loops() {
     assert_eq!(count("FOR x IN 5..1..-2: POINT {x},0"), 3);
     assert_eq!(count("n = 0\nFOR i IN 1..n: POINT {i},0\nPOINT 0,0"), 1);
     assert_eq!(count("FOR i IN 1..3: FOR p IN 0,0 5,0: POINT {p.x+i},{i}"), 6);
+    assert_eq!(count("FOR i IN 0,{1+1},5: POINT {i},0"), 3);
     assert_eq!(count("FOR i IN 1..3:\n FOR j IN 1, 2:\n  POINT {i},{j}\n END\n POINT {i},9\nEND"), 9);
     assert_eq!(count("v = \"0 700 900\"\nx = 0\nFOR d IN {v}:\n x = x+d\n POINT {x},0\nEND\nLINE {x},0 1600,5"), 4);
     let s = run("x = 0\nFOR d IN 5 6: x = x+d\nCIRCLE 0,0 {x}\nr: RECTANG 10,10 30,20\np = r.tr\nFOR t IN PB1 r.bl p: TEXT {p.x},0 5 0 \"{t}\"");
@@ -626,7 +627,6 @@ fn a_loop_is_done_or_not() {
         ("FOR i IN 1..1e12: POINT 0,0", "steps"),
         ("FOR i IN 1..3..0: POINT 0,0", "steps"),
         ("FOR i IN 1..200: FOR j IN 1..200: x = 1", "steps"),
-        ("FOR i IN 0,1,2: POINT {i},0", "blanks"),
         ("FOR x,y IN 1,2 3: POINT {x},{y}", "3 should be 2 values"),
         ("w = widht/2", "Nothing is called widht"),
         ("w = Kitchen plan", "Kitchen"),
