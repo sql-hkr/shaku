@@ -192,7 +192,18 @@ struct Held {
     tris: Option<wgpu::Buffer>,
 }
 
+/// The drawing in a picture of its own with several samples, for a window that has one: text has parts thinner than a
+/// pixel, which would be missing.
+struct Aside {
+    copy: wgpu::RenderPipeline,
+    group: wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+    /// Its size, the samples, the depth, the picture made of them, and that as the input of `copy`.
+    views: Option<([u32; 2], wgpu::TextureView, wgpu::TextureView, wgpu::TextureView, wgpu::BindGroup)>,
+}
+
 pub struct Gpu {
+    aside: Option<Aside>,
     lines: wgpu::RenderPipeline,
     fills: wgpu::RenderPipeline,
     group: wgpu::BindGroupLayout,
@@ -203,6 +214,20 @@ pub struct Gpu {
     held: HashMap<u64, Held>,
     linear: bool,
 }
+
+const COPY: &str = "
+@group(0) @binding(0) var t: texture_2d<f32>;
+struct V { @builtin(position) p: vec4f, @location(0) uv: vec2f }
+@vertex fn all(@builtin(vertex_index) i: u32) -> V {
+    var v: V;
+    v.uv = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0;
+    v.p = vec4f(v.uv.x * 2.0 - 1.0, 1.0 - v.uv.y * 2.0, 0.0, 1.0);
+    return v;
+}
+@fragment fn copy(v: V) -> @location(0) vec4f {
+    return textureLoad(t, vec2i(v.uv * vec2f(textureDimensions(t))), 0);
+}
+";
 
 const SHADER: &str = "
 struct U { scale: vec2f, offset: vec2f, size: vec2f, linear: f32, unit: f32, far: f32, step: f32 }
@@ -238,9 +263,81 @@ fn out(px: vec2f, c: vec4f, rank: u32) -> V {
 }
 ";
 
+impl Aside {
+    fn new(d: &wgpu::Device, format: wgpu::TextureFormat) -> Aside {
+        let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shaku copy"), source: wgpu::ShaderSource::Wgsl(COPY.into()) });
+        let group = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("shaku copy"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                count: None,
+            }],
+        });
+        let layout = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("shaku copy"), bind_group_layouts: &[Some(&group)], immediate_size: 0 });
+        let copy = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("shaku copy"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("all"), buffers: &[], compilation_options: Default::default() },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("copy"),
+                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
+                compilation_options: Default::default(),
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        Aside { copy, group, format, views: None }
+    }
+
+    fn fit(&mut self, d: &wgpu::Device, size: [f32; 2]) {
+        let size = size.map(|x| (x.round() as u32).clamp(1, d.limits().max_texture_dimension_2d));
+        if self.views.as_ref().is_some_and(|v| v.0 == size) {
+            return;
+        }
+        let view = |format, sample_count, more| {
+            let t = d.create_texture(&wgpu::TextureDescriptor {
+                label: Some("shaku aside"),
+                size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | more,
+                view_formats: &[],
+            });
+            t.create_view(&Default::default())
+        };
+        // Only the picture may be read: the samples and the depth are what OpenGL refuses otherwise.
+        let none = wgpu::TextureUsages::empty();
+        let picture = view(self.format, 1, wgpu::TextureUsages::TEXTURE_BINDING);
+        let bind = d.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shaku copy"),
+            layout: &self.group,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&picture) }],
+        });
+        let many = crate::SAMPLES as u32;
+        self.views = Some((size, view(self.format, many, none), view(wgpu::TextureFormat::Depth32Float, many, none), picture, bind));
+    }
+}
+
 impl Gpu {
+    /// `samples` is what the window has.
     pub fn new(state: &egui_wgpu::RenderState, samples: u32) -> Gpu {
         let d = &state.device;
+        let aside = (samples == 1).then(|| Aside::new(d, state.target_format));
+        let samples = crate::SAMPLES as u32;
         let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shaku"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
         let group = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shaku"),
@@ -293,7 +390,7 @@ impl Gpu {
             },
         );
         let stride = size_of::<Uniform>().next_multiple_of(d.limits().min_uniform_buffer_offset_alignment as usize);
-        Gpu { lines, fills, group, views: None, stride, held: HashMap::new(), linear: state.target_format.is_srgb() }
+        Gpu { aside, lines, fills, group, views: None, stride, held: HashMap::new(), linear: state.target_format.is_srgb() }
     }
 
     /// Hand over what each mesh needs to know about the view.
@@ -347,7 +444,7 @@ impl egui_wgpu::CallbackTrait for Paint {
         d: &wgpu::Device,
         q: &wgpu::Queue,
         _: &egui_wgpu::ScreenDescriptor,
-        _: &mut wgpu::CommandEncoder,
+        encoder: &mut wgpu::CommandEncoder,
         r: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         let _p = prof::span("upload");
@@ -376,12 +473,47 @@ impl egui_wgpu::CallbackTrait for Paint {
             before[x.layer] += m.ranks as u64;
         }
         g.show(d, q, &views);
+        if let Some(a) = &mut g.aside {
+            a.fit(d, self.size);
+        }
+        if let Some((_, samples, depth, picture, _)) = g.aside.as_ref().and_then(|a| a.views.as_ref()) {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shaku aside"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: samples,
+                    depth_slice: None,
+                    resolve_target: Some(picture),
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Discard },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            self.draw(g, &mut pass);
+        }
         vec![]
     }
 
     fn paint(&self, _: eframe::egui::PaintCallbackInfo, pass: &mut wgpu::RenderPass<'static>, r: &egui_wgpu::CallbackResources) {
         let _p = prof::span("draw calls");
         let Some(g) = r.get::<Gpu>() else { return };
+        match &g.aside {
+            None => self.draw(g, pass),
+            Some(Aside { copy, views: Some((.., bind)), .. }) => {
+                pass.set_pipeline(copy);
+                pass.set_bind_group(0, bind, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+impl Paint {
+    fn draw(&self, g: &Gpu, pass: &mut wgpu::RenderPass) {
         let Some((bind, ..)) = &g.views else { return };
         for (i, x) in self.draws.iter().enumerate() {
             let Some(s) = g.held.get(&x.mesh.id) else { continue };
