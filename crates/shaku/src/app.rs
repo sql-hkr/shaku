@@ -312,6 +312,11 @@ impl App {
             checker: Checker::default(),
             trace,
         };
+        // Before the window shows: Windows often keeps the colour of the title bar that it had then.
+        #[cfg(windows)]
+        if let Some(w) = cc.winit_window() {
+            w.set_theme(Some(if a.theme.dark { winit::window::Theme::Dark } else { winit::window::Theme::Light }));
+        }
         a.language();
         // For this run only.
         if let Some(l) = lang {
