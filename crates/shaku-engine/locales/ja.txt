@@ -686,6 +686,7 @@ Join walls = 包絡処理
 Isolate layers = 画層選択表示
 Unisolate layers = 画層選択表示解除
 Turn off layers of objects = 選択オブジェクトの画層を非表示
+Freeze layers of objects = 選択オブジェクトの画層をフリーズ
 Lock layers of objects = 選択オブジェクトの画層をロック
 Unlock the layer of an object = 選択オブジェクトの画層をロック解除
 Make object's layer current = 選択オブジェクトの画層を現在に設定
@@ -1047,6 +1048,7 @@ Apply = 適用
 
 # ---- Layers, groups, blocks, files
 Turn all layers on = 全画層を表示
+Thaw all layers = 全画層をフリーズ解除
 Match layer = 指定画層に移動
 Change to current layer = 現在画層に移動
 Copy to layer = 指定画層に複写
@@ -1056,6 +1058,10 @@ Previous layer settings = 直前の画層設定
 Layer states = 画層状態
 Layer state = 画層状態
 Showed {} layers = {}個の画層を表示しました
+Thawed {} layers = {}個の画層をフリーズ解除しました
+The current layer cannot be frozen: {} = 現在の画層はフリーズできません: {}
+A frozen layer cannot be made current: {} = フリーズした画層は現在の画層にできません: {}
+JWW has no frozen layers. {} layers are hidden in the file. = JWWには画層のフリーズがありません。{}個の画層は、ファイルの中では非表示になります。
 Select objects to be changed = 変更するオブジェクトを選択
 Select objects to be changed to the current layer = 現在画層に変更するオブジェクトを選択
 Select objects to copy = 複写するオブジェクトを選択

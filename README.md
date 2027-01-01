@@ -203,7 +203,7 @@ The commands are under the heading Edit.
 | Modify | `PEDIT`, `LENGTHEN`, `REVERSE`, `BLEND`, `ARRAYPATH`, `EXTRIM`, `NCOPY`, `HATCHEDIT`, `SETBYLAYER`, `CHSPACE`, `OOPS` |
 | Dimensions | `DIMBASELINE`, `DIMORDINATE`, `DIMARC`, `QDIM`, `DIMSPACE`, `DIMEDIT`, `DIMTEDIT`, `CENTERMARK`, `CENTERLINE`, `TOLERANCE` |
 | Text | `SCALETEXT`, `JUSTIFYTEXT`, `TCASE`, `TCOUNT`, `TORIENT`, `TEXTFIT`, `TXT2MTXT` |
-| Layers | `LAYON`, `LAYMCH`, `LAYCUR`, `COPYTOLAYER`, `LAYMRG`, `LAYDEL`, `LAYERP`, `LAYERSTATE` |
+| Layers | `LAYOFF`, `LAYON`, `LAYFRZ`, `LAYTHW`, `LAYMCH`, `LAYCUR`, `COPYTOLAYER`, `LAYMRG`, `LAYDEL`, `LAYERP`, `LAYERSTATE` |
 | Groups and blocks | `GROUP`, `UNGROUP`, `ATTDEF`, `BLOCKREPLACE` (`*` for selected ones only), `COUNT`, `RENAME` |
 | Files | `WBLOCK`, `XATTACH`, `IMAGEATTACH` (PNG, JPEG, BMP) |
 | Measure and view | `MEASUREGEOM`, `MASSPROP`, `VIEW` |
@@ -212,6 +212,7 @@ The commands are under the heading Edit.
 - Images are kept in the drawing. The file they came from is not needed.
 - Attributes made with `ATTDEF` get their values with `TEXTEDIT` once the block is inserted.
 - A DXF in metres, inches or another unit is shown in millimetres and written in its own unit again. As in AutoCAD, `INSUNITS` changes the unit and leaves the numbers in the file as they are.
+- JWW has no frozen layers. They are hidden in the file, and Shaku says so.
 - JWW and DXF R12 get construction lines and rays as lines as long as the drawing, and no wipeouts. Shaku says so when it writes them.
 
 ## Without a window

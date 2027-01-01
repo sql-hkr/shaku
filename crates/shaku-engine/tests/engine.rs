@@ -462,6 +462,48 @@ fn layers_by_pointing() {
 }
 
 #[test]
+fn off_is_not_frozen() {
+    // One line each on 0, a (off), b (frozen), c (locked).
+    let start = "LINE 0,0 10,0\nLAYER M a\nLINE 0,5 10,5\nLAYER M b\nLINE 0,9 10,9\nLAYER M c\nLINE 0,12 10,12\nLAYER S 0\nLAYER OFF a\nLAYER F b\nLAYER LO c\n";
+    // Of a, b and d, which is as it was made: is it on, is it frozen.
+    let state = |script: &str| {
+        let s = run(&format!("LAYER N d\n{start}{script}"));
+        let t = s.doc.tables();
+        ["a", "b", "d"].map(|n| t.layer(t.layer_by_name(n).unwrap())).map(|l| (l.visible, l.frozen))
+    };
+    let (new, off, frozen, both) = ((true, false), (false, false), (true, true), (false, true));
+    assert_eq!(state(""), [off, frozen, new]);
+    assert_eq!(state("LAYER F *"), [both, frozen, frozen]);
+    assert_eq!(state("LAYER T *"), [off, new, new]);
+    assert_eq!(state("LAYER ON *"), [new, frozen, new]);
+    assert_eq!(state("LAYER OFF a,b,d"), [off, both, off]);
+    assert_eq!(state("LAYON"), [new, frozen, new]);
+    assert_eq!(state("LAYTHW"), [off, new, new]);
+    let on_d = "LAYER S d\nLINE 0,20 10,20\nLAYER S 0\n";
+    assert_eq!(state(&format!("{on_d}LAYFRZ #5")), [off, frozen, frozen]);
+    assert_eq!(state(&format!("{on_d}LAYOFF #5")), [off, frozen, off]);
+    assert_eq!(state("LAYERSTATE S x\nLAYTHW\nLAYON\nLAYERSTATE R x"), [off, frozen, new]);
+
+    let mut s = run(start);
+    // The current layer and a frozen one exclude each other.
+    for no in ["LAYER F 0", "LAYFRZ #1", "LAYER S b", "LAYER M b"] {
+        assert!(s.script(no).is_err(), "{no}");
+        s.cancel();
+    }
+    assert_eq!(s.doc.tables().layer(s.doc.tables().current_layer).name, "0");
+    // What is off is moved along with ALL, what is frozen or locked stays.
+    s.script("MOVE ALL _ 0,0 100,0").unwrap();
+    let x: Vec<f64> = s.doc.iter().map(|(_, e)| e.kind.bbox().min.x).collect();
+    assert_eq!(x, [100., 100., 0., 0.]);
+    // A layer state with a frozen layer that is current by now.
+    let mut s = run("LAYER N a\nLAYER F a\nLAYERSTATE S x\nLAYTHW\nLAYER S a\nLAYERSTATE R x");
+    let t = s.doc.tables();
+    assert!(!t.layer(t.current_layer).frozen && said(&s, "cannot be frozen"));
+    s.script("LINE 0,0 1,1").unwrap();
+    assert!(s.doc.extents().max.near(vec2(1., 1.), 1e-9));
+}
+
+#[test]
 fn many_objects_at_once() {
     use fields::{Field, common, set};
     let mut s = run("TEXT 0,0 5 0 a\nTEXT 0,9 7 0 b\nCIRCLE 0,0 3\nCIRCLE 0,0 3");

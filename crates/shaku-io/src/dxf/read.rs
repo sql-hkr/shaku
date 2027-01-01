@@ -473,7 +473,8 @@ impl Ctx {
                     let mut l = Layer::new(name.clone());
                     l.color = color(&o).unwrap_or(Color::Aci(7));
                     let flags = o.i(70);
-                    l.visible = o.fd(62, 7.0) >= 0.0 && flags & 1 == 0;
+                    l.visible = o.fd(62, 7.0) >= 0.0;
+                    l.frozen = flags & 1 != 0;
                     l.locked = flags & 4 != 0;
                     l.linetype = o.s(6).unwrap_or(style::CONTINUOUS).trim().into();
                     l.weight = o.f(370).filter(|w| *w >= 0.0).map(|w| w as u16);

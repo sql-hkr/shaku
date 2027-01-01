@@ -25,6 +25,9 @@ pub struct Layer {
     #[serde(default)]
     pub weight: Option<u16>,
     pub visible: bool,
+    /// Put away on purpose: unlike one that is off, it cannot be current and `ALL` passes it by.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub frozen: bool,
     #[serde(default)]
     pub locked: bool,
     #[serde(default = "yes")]
@@ -43,9 +46,13 @@ impl Layer {
             linetype: CONTINUOUS.into(),
             weight: None,
             visible: true,
+            frozen: false,
             locked: false,
             plot: true,
         }
+    }
+    pub fn is_shown(&self) -> bool {
+        self.visible && !self.frozen
     }
 }
 
@@ -980,7 +987,7 @@ impl Document {
     // ---- queries --------------------------------------------------------
 
     pub fn is_visible(&self, id: Id, e: &Entity) -> bool {
-        self.tables.layer(e.props.layer).visible && !self.tables.hidden.contains(&id)
+        self.tables.layer(e.props.layer).is_shown() && !self.tables.hidden.contains(&id)
     }
     /// Whether anything of it is drawn. Switching off the layer of a viewport takes away its frame,
     /// not what it shows.
@@ -990,6 +997,12 @@ impl Document {
     /// Visible and on an unlocked layer.
     pub fn is_editable(&self, id: Id, e: &Entity) -> bool {
         self.is_visible(id, e) && !self.tables.layer(e.props.layer).locked
+    }
+
+    /// Whether commands may change it once it is chosen: also where its layer is only off.
+    pub fn can_change(&self, id: Id, e: &Entity) -> bool {
+        let l = self.tables.layer(e.props.layer);
+        !l.frozen && !l.locked && !self.tables.hidden.contains(&id)
     }
 
     pub fn bbox_of(&self, k: &Kind) -> BBox {
@@ -1070,7 +1083,7 @@ impl Document {
         self.extents_in(self.space())
     }
     pub fn extents_in(&self, space: Space) -> BBox {
-        if self.tables.hidden.is_empty() && self.tables.layers.values().all(|l| l.visible) {
+        if self.tables.hidden.is_empty() && self.tables.layers.values().all(Layer::is_shown) {
             return self.places(space, |i| i.boxes().filter(|b| !b.is_empty() && !b.is_endless()).fold(BBox::EMPTY, |a, b| a.union(b)));
         }
         self.objects(space)

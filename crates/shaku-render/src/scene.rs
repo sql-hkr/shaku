@@ -73,7 +73,7 @@ pub fn draw_entity(doc: &Document, e: &Entity, o: &Options, sink: &mut dyn Sink)
     match &e.kind {
         Kind::Insert(_) | Kind::Dimension(_) | Kind::Image(_) => {
             for c in doc.expand(e) {
-                let shown = c.props.layer == e.props.layer || doc.tables().layer(c.props.layer).visible;
+                let shown = c.props.layer == e.props.layer || doc.tables().layer(c.props.layer).is_shown();
                 if shown {
                     simple(doc, &c, o, sink);
                 }
@@ -83,7 +83,7 @@ pub fn draw_entity(doc: &Document, e: &Entity, o: &Options, sink: &mut dyn Sink)
             if doc.space() != MODEL {
                 view(doc, v, o, sink);
             }
-            if doc.tables().layer(e.props.layer).visible {
+            if doc.tables().layer(e.props.layer).is_shown() {
                 simple(doc, e, o, sink);
             }
         }

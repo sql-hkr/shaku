@@ -420,7 +420,7 @@ const HOME: &[Part] = &[
 #[rustfmt::skip]
 const EDIT: &[Part] = &[
     ("Selection", &["SELECTSIMILAR", "QSELECT", "FIND"], &["SELECTINVERT"]),
-    ("Layers", &["LAYISO", "LAYUNISO"], &["LAYMCUR", "LAYOFF", "LAYON", "LAYLCK", "LAYULK", "LAYMCH", "LAYMRG"]),
+    ("Layers", &["LAYISO", "LAYUNISO"], &["LAYMCUR", "LAYOFF", "LAYON", "LAYFRZ", "LAYTHW", "LAYLCK", "LAYULK", "LAYMCH", "LAYMRG"]),
     ("Objects", &["ISOLATEOBJECTS", "UNISOLATEOBJECTS"], &["HIDEOBJECTS", "DRAWORDER", "GROUP", "UNGROUP"]),
     ("Modify", &["AGAIN", "ALIGN", "WALLJOIN"], &["PEDIT", "LENGTHEN", "BLEND", "ARRAYPATH", "ARRANGE", "DISTRIBUTE", "MATCHPROP", "CHPROP", "DIVIDE", "MEASURE", "OVERKILL", "HATCHEDIT"]),
 ];
@@ -927,12 +927,12 @@ fn set_props(app: &mut App, f: impl Fn(&mut Props)) {
     if ids.is_empty() && !s.selection.is_empty() {
         return s.error(m!("The selected objects are on locked layers"));
     }
-    s.edit("CHPROP", |d| {
+    let r = s.edit("CHPROP", |d| {
         if ids.is_empty() {
             let mut p = d.current_props();
             f(&mut p);
+            cmd::set_current(d, p.layer)?;
             let t = d.tables_mut();
-            t.current_layer = p.layer;
             (t.current.color, t.current.linetype, t.current.weight) = (p.color, p.linetype, p.weight);
         }
         for i in ids {
@@ -942,7 +942,11 @@ fn set_props(app: &mut App, f: impl Fn(&mut Props)) {
                 d.replace(i, e);
             }
         }
+        Ok(())
     });
+    if let Err(e) = r {
+        s.error(e);
+    }
 }
 
 /// The selection and its common properties; `None` where they differ. Kept, as gathering them
@@ -1447,7 +1451,11 @@ fn layers(app: &mut App, ui: &mut Ui) {
             ui.push_id(id.0, |ui| {
                 ui.horizontal(|ui| {
                     let v = l.visible;
-                    if icon_button(ui, &t, if v { "EYE" } else { "EYE_OFF" }, 20.0, false).on_hover_text(t!("Show or hide")).clicked() {
+                    if l.frozen {
+                        if icon_button(ui, &t, "FROZEN", 20.0, false).on_hover_text(t!("Thaw")).clicked() {
+                            act = Some(Act::Set(id, Box::new(|l| l.frozen = false)));
+                        }
+                    } else if icon_button(ui, &t, if v { "EYE" } else { "EYE_OFF" }, 20.0, false).on_hover_text(t!("Show or hide")).clicked() {
                         act = Some(Act::Set(id, Box::new(move |l| l.visible = !v)));
                     }
                     let k = l.locked;
@@ -1459,13 +1467,19 @@ fn layers(app: &mut App, ui: &mut Ui) {
                         act = Some(Act::Set(id, Box::new(move |l| l.color = c)));
                     }
                     let mut name = RichText::new(&l.name);
-                    if !v {
+                    if !l.is_shown() {
                         name = name.color(t.dim.0).strikethrough();
                     }
                     let r = ui.add(Button::selectable(id == cur, name).right_text("").truncate().min_size(vec2(ui.available_width(), 0.0)));
                     r.context_menu(|ui| {
                         if ui.button(t!("Select its objects")).clicked() {
                             act = Some(Act::Pick(id));
+                            ui.close();
+                        }
+                        // The current one stays, as in the command.
+                        if ui.add_enabled(id != cur, Button::new(if l.frozen { t!("Thaw") } else { t!("Freeze") })).clicked() {
+                            let f = !l.frozen;
+                            act = Some(Act::Set(id, Box::new(move |l| l.frozen = f)));
                             ui.close();
                         }
                         if ui.button(t!("Hide all others")).clicked() {
@@ -1487,7 +1501,11 @@ fn layers(app: &mut App, ui: &mut Ui) {
     let s = &mut app.tab().s;
     match act {
         None => {}
-        Some(Act::Current(i)) => s.edit("LAYER", |d| d.tables_mut().current_layer = i),
+        Some(Act::Current(i)) => {
+            if let Err(e) = s.edit("LAYER", |d| cmd::set_current(d, i)) {
+                s.error(e);
+            }
+        }
         Some(Act::Set(i, f)) => s.edit("LAYER", |d| {
             if let Some(l) = d.tables_mut().layers.get_mut(&i) {
                 f(l);
@@ -1503,7 +1521,7 @@ fn layers(app: &mut App, ui: &mut Ui) {
             let r = s.edit("LAYER", |d| {
                 let old = d.tables().current_layer;
                 let rest = || d.tables().layers.iter().filter(|(k, _)| **k != i);
-                let other = rest().find(|(_, l)| l.visible).or(rest().next()).map(|(k, _)| *k);
+                let other = rest().find(|(_, l)| l.is_shown()).or(rest().find(|(_, l)| !l.frozen)).map(|(k, _)| *k);
                 if let (true, Some(o)) = (old == i, other) {
                     d.tables_mut().current_layer = o;
                 }

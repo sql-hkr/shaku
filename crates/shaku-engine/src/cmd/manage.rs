@@ -56,8 +56,9 @@ pub fn layer(io: &mut Io) -> Res {
             .key("LO", "Lock")
             .key("U", "Unlock")
             .key("DEL", "Delete")
-            // Freezing is the same as hiding here.
-            .quiet(&["L", "UN", "F", "T"])
+            .key("F", "Freeze")
+            .key("T", "Thaw")
+            .quiet(&["L", "UN"])
             .enter()
             .get()?;
         let Input::Key(k) = a else { return Ok(()) };
@@ -70,13 +71,13 @@ pub fn layer(io: &mut Io) -> Res {
                     let old = io.doc.tables().layer_by_name(&s);
                     let id = old.unwrap_or_else(|| io.doc.tables_mut().add_layer(Layer::new(s)));
                     if k == "M" {
-                        io.doc.tables_mut().current_layer = id;
+                        set_current(io.doc, id).map_err(Stop::Fail)?;
                     }
                 }
             }
             "S" => {
                 let id = ask_layer(io)?;
-                io.doc.tables_mut().current_layer = id;
+                set_current(io.doc, id).map_err(Stop::Fail)?;
             }
             "R" => {
                 let id = ask_layer(io)?;
@@ -107,9 +108,17 @@ pub fn layer(io: &mut Io) -> Res {
                 let ids = ask_layers(io)?;
                 with(io, &ids, |l| l.weight = w);
             }
-            "ON" | "OFF" | "F" | "T" => {
+            "ON" | "OFF" => {
                 let ids = ask_layers(io)?;
-                with(io, &ids, |l| l.visible = matches!(k, "ON" | "T"));
+                with(io, &ids, |l| l.visible = k == "ON");
+            }
+            "F" => {
+                let ids = ask_layers(io)?;
+                freeze(io, ids)?;
+            }
+            "T" => {
+                let ids = ask_layers(io)?;
+                with(io, &ids, |l| l.frozen = false);
             }
             _ => {
                 let ids = ask_layers(io)?;
@@ -118,6 +127,31 @@ pub fn layer(io: &mut Io) -> Res {
         }
         io.keep();
     }
+}
+
+/// New objects on a frozen layer could not be seen.
+pub fn set_current(doc: &mut Document, id: LayerId) -> Result<(), i18n::Msg> {
+    if doc.tables().layer(id).frozen {
+        return Err(m!("A frozen layer cannot be made current: {}", doc.tables().layer(id).name));
+    }
+    doc.tables_mut().current_layer = id;
+    Ok(())
+}
+
+/// All but the current one.
+pub fn freeze(io: &mut Io, mut ids: Vec<LayerId>) -> Res {
+    let t = io.doc.tables();
+    let cur = t.current_layer;
+    if ids.contains(&cur) {
+        let no = m!("The current layer cannot be frozen: {}", t.layer(cur).name);
+        ids.retain(|i| *i != cur);
+        if ids.is_empty() {
+            return Err(Stop::Fail(no));
+        }
+        io.say(no);
+    }
+    with(io, &ids, |l| l.frozen = true);
+    Ok(())
 }
 
 pub fn with(io: &mut Io, ids: &[LayerId], f: impl Fn(&mut Layer)) {

@@ -14,7 +14,7 @@ mod select;
 mod shapes;
 
 pub use layout::next_name;
-pub use manage::{Clip, PAPERS, attach_block, delete_layer, describe, drawing};
+pub use manage::{Clip, PAPERS, attach_block, delete_layer, describe, drawing, set_current};
 pub use schematic::part_rows;
 
 use crate::i18n::tr;
@@ -250,17 +250,19 @@ pub static COMMANDS: &[Command] = &[
     c("TABLE", &["TB", "表"], Annotate, "Table", "[H row_height] [W width,width,…] upper_left_corner \"cell|cell\" \"cell|cell\" … _ (one per row, heading first)", annotate::table),
     c("FRAME", &["図枠"], Annotate, "Sheet frame", "\"title\" \"number\" \"author\"", annotate::frame),
 
-    c("LAYER", &["LA", "レイヤ", "レイヤー", "画層", "画層管理"], Layer, "Layer properties", "M name (make, use) | N name,name (make) | S name (use) | C color names | LT linetype names | LW weight names | ON|OFF|LO|U|DEL names | R old new", manage::layer),
+    c("LAYER", &["LA", "レイヤ", "レイヤー", "画層", "画層管理"], Layer, "Layer properties", "M name (make, use) | N name,name (make) | S name | C color names | LT linetype names | LW weight names | ON|OFF|F|T|LO|U|DEL names | R old new", manage::layer),
     c("ISOLATEOBJECTS", &["ISOLATE", "オブジェクト選択表示", "選択表示"], Layer, "Isolate objects", "select _", select::isolate_objects),
     c("HIDEOBJECTS", &["オブジェクト非表示"], Layer, "Hide objects", "select _", select::hide_objects),
     c("UNISOLATEOBJECTS", &["UNISOLATE", "UNHIDE", "オブジェクト選択表示終了", "選択表示終了"], Layer, "End object isolation", "", select::show_objects),
     c("LAYISO", &["レイヤー分離", "画層選択表示"], Layer, "Isolate layers", "select _", select::isolate),
     c("LAYUNISO", &["レイヤー分離解除", "画層選択表示解除"], Layer, "Unisolate layers", "", select::unisolate),
-    c("LAYOFF", &["レイヤー非表示", "画層非表示", "LAYFRZ", "画層フリーズ"], Layer, "Turn off layers of objects", "select _", select::hide),
+    c("LAYOFF", &["レイヤー非表示", "画層非表示"], Layer, "Turn off layers of objects", "select _", select::hide),
+    c("LAYFRZ", &["画層フリーズ"], Layer, "Freeze layers of objects", "select _", select::freeze),
     c("LAYLCK", &["レイヤーロック", "LAYLOCK", "画層ロック"], Layer, "Lock layers of objects", "select _", select::lock),
     c("LAYULK", &["レイヤーロック解除", "LAYUNLOCK", "画層ロック解除"], Layer, "Unlock the layer of an object", "pick", select::unlock),
     c("LAYMCUR", &["現在層にする", "現在画層を変更"], Layer, "Make object's layer current", "pick", select::make_current),
-    c("LAYON", &["LAYTHW", "全画層表示", "全画層フリーズ解除"], Layer, "Turn all layers on", "", organize::all_on),
+    c("LAYON", &["全画層表示"], Layer, "Turn all layers on", "", organize::all_on),
+    c("LAYTHW", &["全画層フリーズ解除"], Layer, "Thaw all layers", "", organize::thaw_all),
     c("LAYMCH", &["指定画層に移動"], Layer, "Match layer", "select _ pick|N name", organize::match_layer),
     c("LAYCUR", &["現在画層に移動"], Layer, "Change to current layer", "select _", organize::to_current_layer),
     c("COPYTOLAYER", &["指定画層に複写"], Layer, "Copy to layer", "select _ pick|N name _|base target", organize::copy_to_layer),

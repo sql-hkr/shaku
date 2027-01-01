@@ -75,7 +75,7 @@ pub fn write_r12(doc: &Document) -> Vec<u8> {
     for (id, l) in &t.layers {
         o.g(0, "LAYER");
         o.g(2, o.names.layer(*id).to_string());
-        o.g(70, if l.locked { 4 } else { 0 });
+        o.g(70, i32::from(l.frozen) | i32::from(l.locked) << 2);
         let c = aci(l.color).unwrap_or(7) as i32;
         o.g(62, if l.visible { c } else { -c });
         o.g(6, o.names.linetype(&l.linetype).to_string());

@@ -234,6 +234,10 @@ pub fn changes(doc: &Document, path: &Path, r12: bool) -> Vec<(bool, Msg)> {
             if plain {
                 out.push((false, m!("In JWW, dimensions and hatches become plain lines and texts. Keep a .shaku file to edit them later.")));
             }
+            let frozen = doc.tables().layers.values().filter(|l| l.frozen).count();
+            if frozen > 0 {
+                out.push((false, m!("JWW has no frozen layers. {} layers are hidden in the file.", frozen)));
+            }
             if !doc.used_pictures().is_empty() {
                 out.push((false, m!("Written as JWW Ver. 7.00, since the drawing holds picture files. Older versions of Jw_cad cannot open it.")));
             }
