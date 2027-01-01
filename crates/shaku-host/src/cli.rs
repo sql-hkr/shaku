@@ -109,7 +109,7 @@ fn split<'a>(a: &[&'a str], flags: &[&str], valued: &[&str]) -> Result<(Vec<&'a 
 
 fn load(p: &str) -> Result<shaku_core::Document, String> {
     let (mut d, r) = files::open(Path::new(p)).map_err(|e| format!("{p}: {e}"))?;
-    let lost = files::refresh(&mut d, |s| files::source(s, Some(Path::new(p))));
+    let lost = files::refresh(&mut d, Path::new(p), None);
     if !lost.is_empty() {
         eprintln!("{p}: attached drawings not found, shown as they were: {}", lost.join(", "));
     }

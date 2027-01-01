@@ -1083,6 +1083,7 @@ Write = 書き出す対象
 There is another block named {} = 同じ名前のブロックがあります: {}
 Attached {} ({} objects) = {} をアタッチしました（オブジェクト {}個）
 Attached {} ({} objects). Not carried over: {} = {} をアタッチしました（オブジェクト {}個）。読み込めなかったもの: {}
+{} (on another server, not opened) = {}（別のサーバーにあるため開いていません）
 Attached drawings not found, shown as they were: {} = アタッチした図面が見つからないため、前回の内容を表示しています: {}
 Placed {} at {} × {} = {} を {} × {} で配置しました
 not a PNG, JPEG or BMP picture = PNG、JPEG、BMP の画像ではありません

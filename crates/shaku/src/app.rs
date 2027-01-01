@@ -521,7 +521,7 @@ impl App {
         }
         match files::open(p) {
             Ok((mut doc, r)) => {
-                let lost = files::refresh(&mut doc, |s| files::source(s, Some(p)));
+                let lost = files::refresh(&mut doc, p, None);
                 self.add_over_blank(doc);
                 self.count -= 1;
                 let t = self.tab();
@@ -652,7 +652,7 @@ impl App {
     pub fn open_version(&mut self, of: &Path, v: &Version) {
         match files::open_of(&v.file, of) {
             Ok((mut doc, _)) => {
-                files::refresh(&mut doc, |s| files::source(s, Some(of)));
+                files::refresh(&mut doc, of, None);
                 self.add(doc);
                 let t = self.tab();
                 t.unsaved();
