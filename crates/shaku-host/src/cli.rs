@@ -272,7 +272,7 @@ fn serve(a: &[&str]) -> Res {
             });
         }
     }
-    s.serve(std::io::stdin().lock(), std::io::stdout().lock()).map_err(|e| e.to_string())
+    s.serve(std::io::BufReader::new(std::io::stdin()), std::io::stdout().lock()).map_err(|e| e.to_string())
 }
 
 fn point(p: Vec2) -> Value {

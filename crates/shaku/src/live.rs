@@ -1,10 +1,11 @@
 //! Shows what AI programs draw through the MCP server, while they are drawing, in a tab of its own.
 use crate::app::{App, Tab};
+use crate::places::Source;
 use eframe::egui;
-use shaku_core::{BBox, Curve, Document, Entity, Id, Kind, MODEL, Vec2};
+use shaku_core::{Curve, Document, Entity, Id, Kind, MODEL, Vec2};
 use shaku_engine::{Line, Session, m};
-use shaku_host::live::{Change, News, Watcher, folder, select};
-use std::collections::{BTreeMap, BTreeSet};
+use shaku_host::live::{Ask, Change, News, Watcher, ask, folder, select};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
@@ -22,11 +23,13 @@ pub struct Follow {
     revision: u64,
     /// The same, to tell edits from objects that are only hidden for a better look.
     came: Document,
-    /// Ids of the server for the objects of the tab.
-    ids: BTreeMap<Id, Id>,
-    path: Option<PathBuf>,
+    pub path: Option<PathBuf>,
     who: String,
-    saved: bool,
+    pub saved: bool,
+    /// Step of the server at which this drawing was opened.
+    opened: u64,
+    /// What was taken back or brought back here.
+    asked: Vec<Ask>,
     /// Selection the server knows of.
     told: BTreeSet<Id>,
 }
@@ -40,11 +43,19 @@ impl Follow {
         let name = self.path.as_ref().and_then(|p| p.file_name()).map(|n| format!(" {}", n.to_string_lossy())).unwrap_or_default();
         format!("{}{name}", self.who)
     }
-}
-
-/// Ids here that stand for these ids of the server.
-fn here(doc: &Document, ids: &[Id], wanted: impl Fn(Id) -> bool) -> Vec<Id> {
-    doc.all_ids().into_iter().zip(ids).filter(|(_, s)| wanted(**s)).map(|(i, _)| i).collect()
+    /// The server does it, as only one may write the drawing.
+    pub fn ask(&mut self, a: Ask) {
+        ask(&self.dir, &a);
+        self.asked.push(a);
+    }
+    pub fn can_undo(&self) -> bool {
+        !self.asked.is_empty()
+    }
+    pub fn undo(&mut self) {
+        if let Some(a) = self.asked.pop() {
+            ask(&self.dir, &Ask { from: a.to, to: a.from, ..a });
+        }
+    }
 }
 
 impl Live {
@@ -79,7 +90,7 @@ impl App {
             let Some(f) = &mut t.live else { continue };
             if t.s.selection != f.told {
                 f.told = t.s.selection.clone();
-                let ids: Vec<Id> = f.told.iter().filter_map(|i| f.ids.get(i)).copied().collect();
+                let ids: Vec<Id> = f.told.iter().copied().collect();
                 select(&f.dir, &ids);
             }
         }
@@ -129,16 +140,12 @@ impl Tab {
     fn follow(&mut self, dir: PathBuf, doc: Document, news: News) {
         let old = self.live.take();
         let was = old.as_ref().map(|f| f.came.space());
-        let before = old.map(|f| f.ids).unwrap_or_default();
-        let there = |ids: &BTreeSet<Id>| ids.iter().filter_map(|i| before.get(i)).copied().collect::<BTreeSet<Id>>();
-        let (picked, hidden) = (there(&self.s.selection), there(&self.s.doc.tables().hidden));
+        let asked = old.filter(|f| f.opened == news.opened).map(|f| f.asked);
         // Lines of objects that are gone now.
-        let kept: BTreeSet<Id> = news.ids.iter().copied().collect();
-        let d = &self.s.doc;
-        let gone: Vec<_> = before.iter().filter(|(_, there)| !kept.contains(there)).filter_map(|(i, _)| d.get(*i).filter(|e| d.is_visible(*i, e))).collect();
-        let left = gone.iter().fold(BBox::EMPTY, |a, e| a.union(&d.bbox_of(&e.kind)));
-        let gone: Vec<Curve> = gone.iter().flat_map(|e| e.kind.curves()).take(2000).collect();
+        let gone = news.was.iter().filter(|w| doc.lookup(w.id).is_none()).filter_map(|w| w.before.as_ref().filter(|e| doc.is_visible(w.id, e)));
+        let gone: Vec<Curve> = gone.flat_map(|e| e.kind.curves()).take(2000).collect();
         let (env, at) = (self.s.env.clone(), self.s.doc.space());
+        let (picked, hidden) = (std::mem::take(&mut self.s.selection), self.s.doc.tables().hidden.clone());
         let log = std::mem::take(&mut self.s.log);
         self.s = Session::new(doc);
         let came = self.s.doc.snapshot();
@@ -146,32 +153,39 @@ impl Tab {
         if was == Some(came.space()) && (at == MODEL || came.tables().layout(at).is_some()) {
             self.s.doc.switch(at);
         }
-        // What was hidden here stays so.
-        if !hidden.is_empty() {
-            self.s.doc.tables_mut().hidden = here(&self.s.doc, &news.ids, |i| hidden.contains(&i)).into_iter().collect();
-        }
         self.s.env = env.moved_to(&self.s.env);
         self.s.env.cursor = news.cursor;
         self.s.log = log;
         self.s.log.extend(news.said.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| Line::Echo(l.into())));
+        if asked.is_some() {
+            // What was hidden here stays so.
+            if !hidden.is_empty() {
+                let hidden = hidden.into_iter().filter(|i| came.lookup(*i).is_some()).collect();
+                self.s.doc.tables_mut().hidden = hidden;
+            }
+            self.s.selection = picked.into_iter().filter(|i| self.s.doc.get(*i).is_some()).collect();
+        } else {
+            self.places.list(Source::Changes).set(vec![]);
+        }
         let d = &self.s.doc;
-        let changed: BTreeSet<Id> = news.changed.iter().copied().collect();
-        self.s.selection = here(d, &news.ids, |i| picked.contains(&i)).into_iter().filter(|i| d.get(*i).is_some()).collect();
-        let glow = here(d, &news.ids, |i| changed.contains(&i));
         // A wall cut for a door comes back in pieces, which are not new to anybody.
-        let glow: BTreeSet<Id> = glow.into_iter().filter(|i| gone.is_empty() || !d.get(*i).is_some_and(|e| remains(&gone, e))).collect();
-        let ids: BTreeMap<Id, Id> = d.all_ids().into_iter().zip(news.ids).collect();
-        let new: BTreeMap<Id, Id> = ids.iter().map(|(here, there)| (*there, *here)).collect();
-        self.places.renamed(&before.iter().filter_map(|(old, there)| Some((*old, *new.get(there)?))).collect());
+        let changed = news.was.iter().map(|w| w.id).filter(|i| d.lookup(*i).is_some());
+        let (pieces, glow): (BTreeSet<Id>, BTreeSet<Id>) = changed.partition(|i| !gone.is_empty() && d.get(*i).is_some_and(|e| remains(&gone, e)));
+        self.places.stale();
+        self.shown = None;
         self.against.iter_mut().for_each(crate::compare::Against::stale);
-        // Saving and looking tell of the same changes again.
+        // Without a command it is somebody here who has taken something back.
         if !news.said.is_empty() {
-            self.places.changed(d, &glow.iter().copied().collect::<Vec<_>>(), left);
+            self.places.changed(d, &news, &pieces);
         }
         self.canvas = self.canvas.follow(glow);
         let who = if news.who.is_empty() { "AI".to_string() } else { news.who };
         self.canvas.who = who.clone();
-        self.live = Some(Follow { who, dir, revision: d.revision(), came, ids, path: news.path, saved: news.saved, told: self.s.selection.clone() });
+        if news.saved && self.path == news.path && let Some(p) = news.path.clone() {
+            self.belongs_to(p);
+        }
+        let d = &self.s.doc;
+        self.live = Some(Follow { who, dir, revision: d.revision(), came, path: news.path, saved: news.saved, opened: news.opened, asked: asked.unwrap_or_default(), told: self.s.selection.clone() });
         self.clean();
     }
 
@@ -182,11 +196,12 @@ impl Tab {
         if !f.untouched(&self.s.doc) {
             return;
         }
-        match f.path {
-            Some(p) if f.saved => self.belongs_to(p),
-            // It exists nowhere else.
-            _ if self.s.doc.total() > 0 => self.unsaved(),
-            _ => {}
+        if let Some(p) = self.path.take().or(f.path) {
+            self.belongs_to(p);
+        }
+        // It exists nowhere else.
+        if !f.saved && self.s.doc.total() > 0 {
+            self.unsaved();
         }
         self.s.info(m!("The AI has finished"));
     }
@@ -202,28 +217,73 @@ fn remains(old: &[Curve], e: &Entity) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::places::Source;
+    use crate::places::State;
     use shaku_core::{Polyline, Props, vec2};
 
-    /// Three calls of an AI: draw, move and add far away, erase a text.
+    /// An AI without a server, and the tab that shows it.
+    struct Ai {
+        s: Session,
+        t: Tab,
+        step: u64,
+    }
+    impl Ai {
+        fn new() -> Ai {
+            Ai { s: Session::default(), t: Tab::new(Document::new(), 1), step: 0 }
+        }
+        /// What the list says then: the text, the types of the objects, and how it stands.
+        fn call(&mut self, script: &str) -> Vec<(String, Vec<&'static str>, State)> {
+            let before = self.s.doc.snapshot();
+            if script == "UNDO" { self.s.undo() } else { _ = self.s.script_kept("MCP", script) }
+            self.show(before, script)
+        }
+        fn show(&mut self, before: Document, said: &str) -> Vec<(String, Vec<&'static str>, State)> {
+            let d = &self.s.doc;
+            self.step += 1;
+            let news = News { ids: d.all_ids(), was: shaku_host::live::was(&before, d), from: self.step - 1, step: self.step, said: said.into(), ..News::default() };
+            let mut doc = shaku_io::load_bytes(&shaku_io::save_bytes(d, shaku_io::Format::Shaku).unwrap(), None).unwrap().0;
+            assert!(doc.renumber(&news.ids));
+            self.t.follow(PathBuf::new(), doc, news);
+            self.list()
+        }
+        fn list(&mut self) -> Vec<(String, Vec<&'static str>, State)> {
+            let (p, d) = (&mut self.t.places, &self.t.s.doc);
+            let of = |p: &crate::places::Place| p.ids.iter().filter_map(|i| Some(d.get(*i)?.kind.type_name())).collect();
+            p.list(Source::Changes).all.iter().map(|p| (p.text.clone(), of(p), p.did.as_ref().unwrap().state(d))).collect()
+        }
+    }
+
     #[test]
     fn what_an_ai_does_can_be_gone_through() {
-        let mut ai = Session::default();
-        let mut t = Tab::new(Document::new(), 1);
-        let mut call = |script: &str, changed: &[Id]| {
-            ai.script(script).unwrap();
-            let news = News { ids: ai.doc.all_ids(), changed: changed.into(), said: script.into(), ..News::default() };
-            // The window gets a file, in which the objects have other ids.
-            let bytes = shaku_io::save_bytes(&ai.doc, shaku_io::Format::Shaku).unwrap();
-            t.follow(PathBuf::new(), shaku_io::load_bytes(&bytes, None).unwrap().0, news);
-            let l = t.places.list(Source::Changes).all.clone();
-            l.into_iter().map(|p| (p.at, p.ids.iter().filter_map(|i| Some(t.s.doc.get(*i)?.kind.type_name())).collect::<Vec<_>>())).collect::<Vec<_>>()
-        };
-        assert_eq!(call("CIRCLE 0,0 10\nTEXT 12,0 5 0 \"A\"", &[1, 2])[0].1, ["circle", "text"]);
-        let v = call("ERASE #1 _\nLINE 500,0 510,0\nLINE 900,0 910,0", &[3, 4]);
-        assert_eq!(v.iter().map(|p| p.1.clone()).collect::<Vec<_>>(), [vec!["text"], vec!["line"], vec!["line"]]);
-        let v = call("ERASE #2 _", &[]);
-        assert!(v.len() == 4 && v[3].1.is_empty() && v[3].0.min.x >= 11.0 && v[3].0.max.x < 20.0, "{v:?}");
+        let mut ai = Ai::new();
+        assert_eq!(ai.call("CIRCLE 0,0 10\nTEXT 12,0 5 0 \"A\""), [("Added: Circle, Text (\"A\")".into(), vec!["circle", "text"], State::Stands)]);
+        // What is erased is in the list as well, and the first place has been changed again.
+        let v = ai.call("ERASE #1 _\nLINE 500,0 510,0\nLINE 900,0 910,0");
+        assert_eq!(v.iter().map(|p| &*p.0).collect::<Vec<_>>(), ["Added: Circle, Text (\"A\")", "Removed: Circle", "Added: Line", "Added: Line"]);
+        assert_eq!(v.iter().map(|p| p.2).collect::<Vec<_>>(), [State::Changed, State::Stands, State::Stands, State::Stands]);
+        // What the AI has undone itself is no news.
+        let v = ai.call("UNDO");
+        assert_eq!(v, [("Added: Circle, Text (\"A\")".into(), vec!["circle", "text"], State::Stands)]);
+        let v = ai.call("MOVE #2 _ 0,0 300,0");
+        assert_eq!((v.len(), &*v[1].0), (2, "Moved: Text (300,0)"));
+        // Somebody takes the text back: the list stays and says so.
+        let before = ai.s.doc.snapshot();
+        ai.s.undo();
+        let v = ai.show(before, "");
+        assert_eq!(v.iter().map(|p| p.2).collect::<Vec<_>>(), [State::Stands, State::TakenBack]);
+    }
+
+    /// The server has gone; the list still works on the drawing itself.
+    #[test]
+    fn changes_are_taken_back_without_the_ai() {
+        let mut ai = Ai::new();
+        ai.call("LINE 0,0 10,0");
+        ai.call("LINE 500,0 510,0");
+        ai.t.keep();
+        let did = ai.t.places.list(Source::Changes).all[0].did.clone().unwrap();
+        ai.t.s.edit("TAKEBACK", |d| did.swap(d, true));
+        assert_eq!(ai.list().iter().map(|p| p.2).collect::<Vec<_>>(), [State::TakenBack, State::Stands]);
+        ai.t.s.undo();
+        assert_eq!(ai.list()[0].2, State::Stands);
     }
 
     #[test]

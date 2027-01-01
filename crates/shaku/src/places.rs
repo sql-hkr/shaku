@@ -1,15 +1,17 @@
 //! Places to look at one after another: what is wrong, what was searched for, what an AI has changed,
 //! what differs from another file.
 use crate::app::App;
+use crate::compare::Against;
 use crate::status::chip;
 use eframe::egui::{self, Align, Button, Layout, RichText, ScrollArea, Ui};
-use shaku_core::near::together;
 use shaku_core::*;
 use shaku_engine::check::{Problem, check};
-use shaku_engine::filter::{KINDS, kind_of};
-use shaku_engine::i18n::{lang, tr};
+use shaku_engine::i18n::lang;
 use shaku_engine::m;
-use std::collections::{BTreeMap, HashSet};
+use shaku_host::compare::Compared;
+use shaku_host::live::{Ask, News};
+use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
@@ -31,6 +33,39 @@ pub struct Place {
     pub ids: Vec<Id>,
     /// The drawing had it when it was opened.
     pub old: bool,
+    /// What an AI did there.
+    pub did: Option<Arc<Did>>,
+}
+
+/// A change by an AI, between two steps of its server.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Did {
+    from: u64,
+    to: u64,
+    swaps: Vec<Swap>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum State {
+    Stands,
+    TakenBack,
+    /// Some of it has been changed again.
+    Changed,
+}
+
+impl Did {
+    pub fn swap(&self, d: &mut Document, back: bool) {
+        d.swap(&self.swaps, back);
+    }
+    pub fn state(&self, d: &Document) -> State {
+        if d.can_swap(&self.swaps, true) {
+            State::Stands
+        } else if d.can_swap(&self.swaps, false) {
+            State::TakenBack
+        } else {
+            State::Changed
+        }
+    }
 }
 
 /// One list and where one is in it.
@@ -57,6 +92,13 @@ impl List {
         let n = self.all.len().max(1);
         if forward { (self.at + self.on as usize) % n } else { (self.at + n - 1) % n }
     }
+    /// The place looked at is done with, and the one behind it is next.
+    fn drop(&mut self) {
+        if self.on {
+            self.all.remove(self.at);
+            self.on = false;
+        }
+    }
     pub fn at(&self) -> usize {
         self.at.min(self.all.len().saturating_sub(1))
     }
@@ -68,7 +110,7 @@ pub struct Places {
     lists: [List; 4],
     pub of: Source,
     /// State and language the problems were looked for in.
-    checked: Option<State>,
+    checked: Option<Checked>,
     /// The check broke off, which must not look like a drawing without problems.
     failed: bool,
     /// What the file brought along. Drawings of others have hundreds, among which a new one would be lost.
@@ -95,7 +137,7 @@ impl Places {
     /// New problems come first.
     fn told(&mut self, v: Vec<Problem>, of_file: bool) {
         let known = self.known.get_or_insert_with(|| if of_file { v.iter().map(Problem::english).collect() } else { HashSet::new() });
-        let mut v: Vec<Place> = v.into_iter().map(|p| Place { old: known.contains(&p.english()), text: p.to_string(), space: p.space, at: p.at, ids: p.ids }).collect();
+        let mut v: Vec<Place> = v.into_iter().map(|p| Place { old: known.contains(&p.english()), text: p.to_string(), space: p.space, at: p.at, ids: p.ids, did: None }).collect();
         v.sort_by_key(|p| p.old);
         self.list(Source::Problems).set(v);
     }
@@ -106,55 +148,81 @@ impl Places {
     pub fn leave(&mut self) {
         self.lists.iter_mut().for_each(|l| l.on = false);
     }
-    /// Another copy of the drawing has other ids.
-    pub fn renamed(&mut self, new: &BTreeMap<Id, Id>) {
-        for p in self.lists.iter_mut().flat_map(|l| &mut l.all) {
-            p.ids = p.ids.iter().filter_map(|i| new.get(i)).copied().collect();
-        }
-        self.stale();
-    }
-    /// What an AI has just done, a place for each group of objects that lie together.
-    pub fn changed(&mut self, d: &Document, ids: &[Id], gone: BBox) {
+    /// What an AI has just done, a place for each group of objects that lie together. Those in `plain` only
+    /// belong to it: looking there shows the others.
+    pub fn changed(&mut self, d: &Document, news: &News, plain: &BTreeSet<Id>) {
         /// Older ones are forgotten.
         const MOST: usize = 500;
-        let k = d.settings().scale;
-        let mut new = vec![];
-        let mut by: BTreeMap<Space, Vec<(BBox, Id)>> = BTreeMap::new();
-        for (s, i, e) in ids.iter().filter_map(|i| d.lookup(*i).map(|(s, e)| (s, *i, e))) {
-            let b = d.bbox_of(&e.kind);
-            if !b.is_empty() && !b.is_endless() {
-                by.entry(s).or_default().push((b, i));
-            }
-        }
-        for (space, v) in by {
-            for (at, ids) in together(&v, if space == MODEL { 5.0 * k } else { 5.0 }) {
-                new.push(Place { text: kinds(d, &ids), space, at, ids, old: false });
-            }
-        }
-        if new.is_empty() && !gone.is_empty() {
-            new.push(Place { text: t!("Erased").into(), space: d.space(), at: gone, ids: vec![], old: false });
-        }
+        let touched: HashSet<Id> = news.was.iter().map(|w| w.id).collect();
         let l = self.list(Source::Changes);
-        let all: Vec<Place> = l.all.iter().cloned().chain(new).collect();
+        // What the AI has undone itself needs no place, and what it has done again has one.
+        let mut known: HashSet<Id> = HashSet::new();
+        let mut all = l.all.clone();
+        all.retain(|p| {
+            let Some(did) = p.did.as_ref().filter(|x| x.swaps.iter().any(|s| touched.contains(&s.id))) else { return true };
+            let state = did.state(d);
+            if state != State::Changed {
+                known.extend(did.swaps.iter().map(|s| s.id));
+            }
+            state != State::TakenBack
+        });
+        let now = |w: &shaku_host::live::Was| {
+            let x = d.lookup(w.id);
+            Swap { space: x.map_or(w.space, |x| x.0), id: w.id, was: w.before.clone(), is: x.map(|x| x.1.clone()) }
+        };
+        let swaps: Vec<Swap> = news.was.iter().filter(|w| !known.contains(&w.id)).map(now).filter(|s| s.was != s.is).collect();
+        let c = Compared::states(before(d, &swaps), d.snapshot());
+        for s in c.spots() {
+            let ids: HashSet<Id> = s.of.iter().filter_map(|n| c.changes[*n].new.or(c.changes[*n].old)).collect();
+            let here: Vec<Id> = s.of.iter().filter_map(|n| c.changes[*n].new).collect();
+            let seen = |i: &Id| d.lookup(*i).filter(|_| !plain.contains(i)).map(|x| d.bbox_of(&x.1.kind)).filter(|b| !b.is_empty() && !b.is_endless());
+            let at = here.iter().filter_map(seen).reduce(|a, b| a.union(&b)).unwrap_or(s.at);
+            let did = Did { from: news.from, to: news.step, swaps: swaps.iter().filter(|x| ids.contains(&x.id)).cloned().collect() };
+            all.push(Place { text: s.text, space: if s.gone { Space::MAX } else { s.space }, at, ids: here, old: false, did: Some(Arc::new(did)) });
+        }
         let from = all.len().saturating_sub(MOST);
-        l.set(all[from..].to_vec());
+        self.list(Source::Changes).set(all.split_off(from));
+    }
+
+    /// The change by an AI that is looked at.
+    pub fn change(&self) -> Option<&Arc<Did>> {
+        self.mark().filter(|_| self.of == Source::Changes)?.did.as_ref()
     }
 }
 
-/// `Line 4, Text 1`
-fn kinds(d: &Document, ids: &[Id]) -> String {
-    let mut n: BTreeMap<usize, usize> = BTreeMap::new();
-    ids.iter().filter_map(|i| d.lookup(*i)).for_each(|(_, e)| *n.entry(kind_of(&e.kind)).or_default() += 1);
-    n.iter().map(|(k, n)| format!("{} {n}", tr(KINDS[*k].1))).collect::<Vec<_>>().join(", ")
+/// The drawing without these changes.
+fn before(d: &Document, v: &[Swap]) -> Document {
+    let mut old = d.snapshot();
+    old.swap(v, true);
+    old
+}
+
+/// The change looked at, next to what was there before.
+pub struct Shown {
+    did: Arc<Did>,
+    revision: u64,
+    pub with: Option<Against>,
+}
+
+impl Shown {
+    pub fn is(&self, did: &Arc<Did>, d: &Document) -> bool {
+        Arc::ptr_eq(&self.did, did) && self.revision == d.revision()
+    }
+    pub fn new(did: &Arc<Did>, d: &Document) -> Shown {
+        // What is only new needs no comparison.
+        let any = did.swaps.iter().any(|s| s.was.is_some()) && did.state(d) == State::Stands;
+        let with = any.then(|| Against::new(Compared::states(before(d, &did.swaps), d.snapshot()), d.revision()));
+        Shown { did: did.clone(), revision: d.revision(), with }
+    }
 }
 
 /// Revision of a drawing, and the language.
-type State = (u64, &'static str);
+type Checked = (u64, &'static str);
 
 /// Looks for problems next to the window, which must not wait for it.
 #[derive(Default)]
 pub struct Checker {
-    running: Option<(u64, State, Instant, Receiver<Vec<Problem>>)>,
+    running: Option<(u64, Checked, Instant, Receiver<Vec<Problem>>)>,
     took: Duration,
 }
 
@@ -202,6 +270,34 @@ impl App {
         }
         let i = t.places.list(t.places.of).step(forward);
         self.go(i);
+    }
+
+    /// Take back the change by an AI that is looked at, or bring it back.
+    pub fn take_back(&mut self) {
+        let t = self.tab();
+        let Some(did) = t.places.change().cloned() else { return t.s.info(m!("Go to a change by AI in the list first")) };
+        let back = match did.state(&t.s.doc) {
+            State::Stands => true,
+            State::TakenBack => false,
+            State::Changed => return t.s.error(m!("This has been changed again since. Take that back first.")),
+        };
+        match t.live.as_mut().filter(|f| f.untouched(&t.s.doc)) {
+            Some(f) => {
+                let (from, to) = if back { (did.to, did.from) } else { (did.from, did.to) };
+                f.ask(Ask { ids: did.swaps.iter().map(|s| s.id).collect(), from, to });
+            }
+            None => t.s.edit("TAKEBACK", |d| did.swap(d, back)),
+        }
+    }
+
+    /// UNDO. In the drawing of an AI, what was taken back is all there is to undo.
+    pub fn undo(&mut self) {
+        let t = self.tab();
+        let idle = t.s.command().is_none() && !t.s.doc.can_undo();
+        match t.live.as_mut().filter(|f| idle && f.can_undo()) {
+            Some(f) => f.undo(),
+            None => t.s.step_back(),
+        }
     }
 
     pub fn go(&mut self, i: usize) {
@@ -280,12 +376,14 @@ pub fn counts(app: &mut App, ui: &mut Ui, small: bool) -> Option<Source> {
 }
 
 pub fn panel(app: &mut App, ui: &mut Ui) {
-    let (mut step, mut go, mut open, mut save) = (None, None, true, false);
+    let (mut step, mut go, mut open, mut save, mut back) = (None, None, true, false, false);
     ui.horizontal(|ui| {
         if let Some(s) = counts(app, ui, false) {
             app.tab().places.of = s;
         }
-        let p = &mut app.tab().places;
+        let t = app.tab();
+        let state = t.places.change().map(|c| c.state(&t.s.doc));
+        let p = &mut t.places;
         let of = p.of;
         let l = p.list(of);
         ui.add_enabled_ui(!l.all.is_empty(), |ui| {
@@ -298,8 +396,18 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
         if l.on {
             ui.weak(format!("{}/{}", l.at + 1, l.all.len()));
         }
-        if of == Source::Differences && !l.all.is_empty() {
+        if let Some(s) = state {
+            let name = if s == State::TakenBack { t!("Bring back") } else { t!("Take back") };
+            back = ui.add_enabled(s != State::Changed, Button::new(name)).on_disabled_hover_text(t!("This has been changed again since. Take that back first.")).clicked();
+            if ui.button(t!("Keep")).on_hover_text(t!("Takes it off the list. The drawing stays as it is.")).clicked() {
+                l.drop();
+            }
+        }
+        let differs = of == Source::Differences && !l.all.is_empty();
+        if differs {
             save = ui.button("CSV…").on_hover_text(t!("Saves the list as a table")).clicked();
+        }
+        if differs || app.tab().shown.as_ref().is_some_and(|s| s.with.is_some()) {
             let t = app.theme.clone();
             ui.colored_label(t.ok.0, t!("Now"));
             ui.colored_label(t.error.0, t!("Before"));
@@ -307,7 +415,8 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| open = !ui.add(Button::new("×").frame(false)).on_hover_text(t!("Close")).clicked());
     });
     ui.add_space(2.0);
-    let p = &mut app.tab().places;
+    let tab = app.tab();
+    let (p, d) = (&mut tab.places, &tab.s.doc);
     let scroll = std::mem::take(&mut p.scroll);
     let empty = match p.of {
         Source::Problems if p.checked.is_none() => t!("Checking…"),
@@ -331,6 +440,9 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
             let text = RichText::new(&l.all[i].text);
             let on = l.on && i == l.at;
             let text = if l.all[i].old && !on { text.weak() } else { text };
+            let gone = l.all[i].did.as_ref().is_some_and(|c| c.state(d) == State::TakenBack);
+            let text = if gone { text.strikethrough() } else { text };
+            let text = if gone && !on { text.weak() } else { text };
             let b = Button::selectable(on, text).truncate().min_size(egui::vec2(ui.available_width(), h));
             if ui.add(b).clicked() {
                 go = Some(i);
@@ -339,6 +451,9 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
     });
     if save {
         app.save_differences();
+    }
+    if back {
+        app.take_back();
     }
     if let Some(f) = step {
         app.step(f);
@@ -357,7 +472,7 @@ mod tests {
     use super::*;
 
     fn some(names: &[&str]) -> Vec<Place> {
-        names.iter().map(|n| Place { text: n.to_string(), space: MODEL, at: BBox::EMPTY, ids: vec![], old: false }).collect()
+        names.iter().map(|n| Place { text: n.to_string(), space: MODEL, at: BBox::EMPTY, ids: vec![], old: false, did: None }).collect()
     }
 
     #[test]

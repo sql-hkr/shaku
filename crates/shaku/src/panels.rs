@@ -243,7 +243,7 @@ pub fn finder(app: &mut App, ctx: &egui::Context) {
             let d = &tab.s.doc;
             f.found = find(d, &f.search, only);
             f.key = key;
-            let place = |h: &Hit| Place { text: h.text.replace('\n', " "), space: d.space(), at: d.get(h.id).map_or(BBox::EMPTY, |e| d.bbox_of(&e.kind)), ids: vec![h.id], old: false };
+            let place = |h: &Hit| Place { text: h.text.replace('\n', " "), space: d.space(), at: d.get(h.id).map_or(BBox::EMPTY, |e| d.bbox_of(&e.kind)), ids: vec![h.id], old: false, did: None };
             tab.places.list(Source::Found).set(f.found.hits.iter().map(place).collect());
         }
         let n = f.found.hits.len();

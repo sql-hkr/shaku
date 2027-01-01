@@ -158,6 +158,8 @@ pub enum Request {
     Write(String, std::sync::Arc<cmd::Clip>),
     /// Show what differs from this file.
     Compare(String),
+    /// Take back the change by an AI that is looked at, or bring it back.
+    TakeBack,
     /// Another drawing as a block, a picture; place and scale.
     Attach(String, Vec2, f64),
     Image(String, Vec2, f64),

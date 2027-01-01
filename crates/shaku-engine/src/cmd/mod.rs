@@ -315,6 +315,7 @@ pub static COMMANDS: &[Command] = &[
 
     c("UNDO", &["U", "元に戻す"], Edit, "Undo", "", nothing),
     c("REDO", &["やり直し"], Edit, "Redo", "", nothing),
+    c("TAKEBACK", &["AI変更取り消し"], Edit, "Take back a change by AI", "", manage::take_back),
     c("AGAIN", &[".", "もう一度"], Edit, "Repeat with the same answers", "[select _ | point | pick …], as the last change asks for", crate::again::again),
     c("COPYCLIP", &["クリップボードにコピー"], Edit, "Copy to clipboard", "select _", manage::copy_clip),
     c("CUTCLIP", &["クリップボードに切り取り"], Edit, "Cut", "select _", manage::cut_clip),

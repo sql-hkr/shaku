@@ -284,6 +284,22 @@ struct Change {
     after: Option<Arc<Entity>>,
 }
 
+/// An object in two states; `None` is where there is none.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Swap {
+    pub space: Space,
+    pub id: Id,
+    pub was: Option<Arc<Entity>>,
+    pub is: Option<Arc<Entity>>,
+}
+
+impl Swap {
+    /// What is expected there, and what shall take its place.
+    fn sides(&self, back: bool) -> [&Option<Arc<Entity>>; 2] {
+        if back { [&self.is, &self.was] } else { [&self.was, &self.is] }
+    }
+}
+
 struct Step {
     label: String,
     changes: Vec<Change>,
@@ -623,6 +639,54 @@ impl Document {
         }
     }
 
+    /// Whether these can be turned into what they are, or back into what they were: nobody has changed them
+    /// since, and what the others need is still there.
+    pub fn can_swap(&self, v: &[Swap], back: bool) -> bool {
+        let t = &self.tables;
+        v.iter().all(|s| {
+            let [from, to] = s.sides(back);
+            let same = match (self.objects(s.space).get(&s.id), from) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+                (a, b) => a.is_none() && b.is_none(),
+            };
+            same && to.as_ref().is_none_or(|e| {
+                let whole = match &e.kind {
+                    Kind::Insert(i) => t.blocks.contains_key(&i.block),
+                    Kind::Image(i) => t.pictures.get(&i.file).is_some(),
+                    _ => true,
+                };
+                whole && t.layers.contains_key(&e.props.layer) && (s.space == MODEL || t.layout(s.space).is_some())
+            })
+        })
+    }
+    pub fn swap(&mut self, v: &[Swap], back: bool) {
+        for s in v {
+            self.next = self.next.max(s.id + 1);
+            self.set(s.space, s.id, s.sides(back)[1].clone());
+        }
+    }
+
+    /// Give a drawing just read the numbers its objects had, in the order of `all_ids`.
+    pub fn renumber(&mut self, ids: &[Id]) -> bool {
+        if ids.len() != self.total() || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+            return false;
+        }
+        let (mut spaces, mut order, mut at) = (Spaces::new(), BTreeMap::new(), 0);
+        for space in self.spaces.keys() {
+            let all: Vec<_> = self.iter_in(*space).map(|x| x.1.clone()).collect();
+            let new = &ids[at..at + all.len()];
+            at += all.len();
+            // The places are those of the numbers, given out anew.
+            let mut places = new.to_vec();
+            places.sort_unstable();
+            order.extend(new.iter().zip(places).filter(|(i, p)| *i != p).map(|(i, p)| (*i, p as i64)));
+            spaces.insert(*space, Arc::new(new.iter().copied().zip(all).collect()));
+        }
+        self.tables_mut().order = order;
+        (self.spaces, self.next, self.places) = (spaces, ids.iter().max().map_or(1, |i| i + 1), Mutex::default());
+        true
+    }
+
     /// Move objects in the drawing order; among themselves they keep it. Returns whether that was possible.
     pub fn stack(&mut self, ids: &[Id], to: &Stack) -> bool {
         let mut ids: Vec<Id> = ids.iter().copied().filter(|i| self.here().contains_key(i)).collect();
@@ -808,6 +872,10 @@ impl Document {
         }
     }
 
+    /// What `undo` would undo.
+    pub fn last_step(&self) -> Option<&str> {
+        self.journal.undo.last().map(|s| s.label.as_str())
+    }
     pub fn undo(&mut self) -> Option<String> {
         self.commit();
         let s = self.journal.undo.pop()?;
@@ -1214,6 +1282,40 @@ mod tests {
         assert_eq!(d.pick(p, 50., |_, e| matches!(e.kind, Kind::Circle { .. })), Some(c));
         let s = crate::snap::find(&d, p, 50., crate::snap::SnapModes::default(), None, &[]).unwrap();
         assert!(s.p.near(vec2(10., 100.25), 1e-9), "{s:?}");
+    }
+
+    #[test]
+    fn changes_are_taken_back_unless_changed_again() {
+        let mut d = Document::new();
+        let (a, b) = (d.add(line(1.0)), d.add(line(2.0)));
+        let was = d.get(a).cloned();
+        d.set_kind(a, line(5.0));
+        let v = [Swap { space: MODEL, id: a, was, is: d.get(a).cloned() }, Swap { space: MODEL, id: b, was: None, is: d.get(b).cloned() }];
+        assert!(d.can_swap(&v, true) && !d.can_swap(&v, false));
+        d.begin("back");
+        d.swap(&v, true);
+        d.commit();
+        assert!(d.len() == 1 && d.get(a).unwrap().kind == line(1.0) && d.can_swap(&v, false));
+        d.undo();
+        assert!(d.len() == 2 && d.can_swap(&v, true));
+        d.set_kind(b, line(3.0));
+        assert!(!d.can_swap(&v, true) && !d.can_swap(&v, false));
+    }
+
+    #[test]
+    fn a_copy_gets_its_numbers_and_order_back() {
+        let mut d = Document::new();
+        let v = [1.0, 2.0, 3.0, 4.0].map(|x| d.add(line(x)));
+        d.remove(v[1]);
+        d.stack(&[v[3]], &Stack::Back);
+        let mut o = Document::new();
+        for (_, e) in d.iter() {
+            o.insert((**e).clone());
+        }
+        assert!(!o.renumber(&[1, 2]) && !o.renumber(&[1, 1, 2]) && o.renumber(&d.all_ids()));
+        let all = |d: &Document| d.iter().map(|(i, e)| (i, e.clone())).collect::<Vec<_>>();
+        assert!(all(&o) == all(&d) && o.ids().eq([1, 3, 4]) && o.add(line(9.0)) == 5);
+        assert_eq!(o.iter().last().unwrap().0, 5);
     }
 
     #[test]
