@@ -1426,6 +1426,32 @@ fn check_as_a_command() {
     assert!(said(&run("LINE 0,0 50,0\nLINE 0,0 50,0\nCHECK"), "Drawn twice in the same place: #2"));
 }
 
+/// The coil of a contact is often on another sheet.
+#[test]
+fn circuits_go_on_over_sheets() {
+    let start = "SYMBOL SEQ_COIL T MC1 V S-T10 50,50\nSYMBOL SEQ_PB_A T PB1 V red 20,50\nLAYOUT N E1\nLAYOUT N E2\nLAYOUT N E3\nLAYOUT S E1\nSYMBOL SEQ_A T MC1 30,30\nSYMBOL SEQ_PB_A T PB1 60,30\n";
+    let names = |s: &Session| {
+        let v = check::check(&s.doc).into_iter().filter(|p| !p.english().contains("is not connected"));
+        v.map(|p| (p.english(), p.ids)).collect::<Vec<_>>()
+    };
+    let parts = |s: &Session| shaku_symbols::schematic::parts(&s.doc).iter().map(|p| (p.symbol.id, p.tags.join(" "), p.count)).collect::<Vec<_>>();
+    let s = run(&format!("{start}COILREF"));
+    assert_eq!(names(&s), []);
+    assert!(!said(&s, "Contacts without a coil"));
+    assert_eq!(parts(&s), [("SEQ_PB_A", "PB1".into(), 1), ("SEQ_COIL", "MC1".into(), 1)]);
+
+    // A number is free if no sheet has it.
+    let s = run(&format!("{start}SYMBOL SEQ_A T MC9 90,30\nLAYOUT S E2\nSYMBOL SEQ_COIL T MC2 V S-T10 30,30\nSYMBOL SEQ_PL 60,30\nLAYOUT S E3\nSYMBOL SEQ_PL 30,30\nSYMBOL SEQ_PL 60,30"));
+    assert_eq!(names(&s), [("E1: Contact MC9 (#5) has no coil".into(), vec![5])]);
+    let all = [("SEQ_A", "MC9".into(), 1), ("SEQ_PB_A", "PB1".into(), 1), ("SEQ_COIL", "MC1 MC2".into(), 2), ("SEQ_PL", "PL1 PL2 PL3".into(), 3)];
+    assert_eq!(parts(&s), all);
+
+    // Told once, with the sheets, also when none is in the model.
+    let s = run(&format!("{start}SYMBOL SEQ_PL T PL1 90,30\nLAYOUT S E3\nSYMBOL SEQ_COIL T MC1 30,30\nSYMBOL SEQ_PL T PL1 60,30\nSYMBOL SEQ_PL T PL1 90,30"));
+    let twice = [("2 coils are called MC1: #1, E3: #6".into(), vec![1, 6]), ("E1: 3 devices are called PL1: #5, E3: #7-8".into(), vec![5, 7, 8])];
+    assert_eq!(names(&s), twice);
+}
+
 #[test]
 fn dimensions_say_what_they_measure() {
     let told = |s: &str| -> Vec<(String, Vec<Id>)> {
