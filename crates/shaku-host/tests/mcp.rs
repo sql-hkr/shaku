@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use shaku_core::MODEL;
+use shaku_core::{Document, MODEL};
 use shaku_host::mcp::Server;
 use std::path::PathBuf;
 
@@ -321,6 +321,28 @@ fn check_looks_through_viewports() {
     let s = new(&format!("{whole}MVIEW NE 0,0 300,300 S 10 100,100"));
     assert!(s.contains("Check: no problems"), "{s}");
     assert!(new(&format!("{whole}MVIEW NE 0,0 1000,1000 S 10 150,100\nMVIEW OFF L _")).contains("Check: no problems"));
+}
+
+#[test]
+fn a_window_can_tell_two_quick_changes_apart() {
+    use shaku_host::live::{Feed, News, Watcher};
+    let root = T::new("quick").dir.join("live");
+    let feed = Feed::start(&root).unwrap();
+    let _w = Watcher::start(&root).unwrap();
+    let file = std::fs::read_dir(&root).unwrap().flatten().map(|e| e.path()).find(|p| p.is_dir()).unwrap().join("drawing.shaku");
+    let time = || std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+    let mut times = vec![];
+    for _ in 0..5 {
+        feed.publish(&Document::new(), News::default());
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while time().is_none() || time() == times.last().copied() {
+            assert!(std::time::Instant::now() < end, "{times:?}");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        times.extend(time());
+    }
+    // Times of files move in steps of up to 16 ms.
+    assert!(times.windows(2).all(|t| t[1].duration_since(t[0]).unwrap().as_millis() >= 16), "{times:?}");
 }
 
 #[test]
