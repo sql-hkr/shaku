@@ -480,6 +480,8 @@ To add a field, add one entry each to `Category` and `TABLES`. A test checks tha
 - `WIRE` puts a junction (a black dot) on T connections. Lines that only cross are not connected.
 - `WIRENUM` works out what is connected (the nets) from common end points and junctions, and gives each net a number.
 - `PARTS` counts the symbols and draws a parts list.
+- A circuit goes on from sheet to sheet, so devices are looked for in the model and on all layouts (`schematic::symbols`) when parts are counted, free names
+  given and coils and names checked. What is connected, and the positions that `COILREF` writes, are still those of one sheet.
 - DXF cannot hold pins, so they are restored from the library when a symbol of the same name is read.
 
 ## 8. MCP (shaku-host)

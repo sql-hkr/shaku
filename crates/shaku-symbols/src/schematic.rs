@@ -2,14 +2,14 @@
 use crate::net::{is_wire, nets, tolerance};
 use crate::*;
 use shaku_core::geom::{dist_to_segment, signed_angle};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::PI;
 
-/// Next free device tag: `MC1`, `MC2`, …
+/// Next free device tag: `MC1`, `MC2`, … A device on another sheet has its name there as well.
 pub fn next_tag(doc: &Document, prefix: &str) -> String {
     let max = doc
-        .iter()
-        .filter_map(|(_, e)| if let Kind::Insert(i) = &e.kind { i.attr(TAG)?.strip_prefix(prefix)?.parse::<u32>().ok() } else { None })
+        .everywhere()
+        .filter_map(|(_, _, e)| if let Kind::Insert(i) = &e.kind { i.attr(TAG)?.strip_prefix(prefix)?.parse::<u32>().ok() } else { None })
         .max()
         .unwrap_or(0);
     format!("{prefix}{}", max + 1)
@@ -152,8 +152,18 @@ pub fn needs_coil(s: &Symbol, tag: &str) -> bool {
     matches!(s.role, Role::ContactA | Role::ContactB) && !tag.is_empty() && s.prefix != "THR" && !own("X") && !own("THR")
 }
 
+/// Symbols of the library in the model and on all layouts: a circuit goes on from sheet to sheet.
+pub fn symbols(doc: &Document) -> impl Iterator<Item = (Space, Id, &Insert, &'static Symbol)> {
+    doc.everywhere().filter_map(|(at, id, e)| if let Kind::Insert(i) = &e.kind { Some((at, id, i, get(&i.block)?)) } else { None })
+}
+
+/// Names of the devices that have a coil on any sheet.
+fn with_coil(doc: &Document) -> HashSet<String> {
+    symbols(doc).filter(|s| s.3.role == Role::Coil).map(|s| s.2.attr(TAG).unwrap_or_default().to_string()).collect()
+}
+
 /// Write contact positions at each coil and the coil position at each contact.
-/// Returns (coils, contacts without a coil).
+/// Returns (coils, contacts without a coil on any sheet).
 pub fn cross_reference(doc: &mut Document) -> (usize, Vec<String>) {
     let rungs: Vec<(Vec2, String)> = doc
         .iter()
@@ -183,6 +193,7 @@ pub fn cross_reference(doc: &mut Document) -> (usize, Vec<String>) {
             _ => d.b.push(at),
         }
     }
+    let known = with_coil(doc);
     let mut set = |id: Id, v: String| {
         if let Some(Kind::Insert(i)) = doc.get(id).map(|e| e.kind.clone()) {
             let mut i = i;
@@ -208,7 +219,7 @@ pub fn cross_reference(doc: &mut Document) -> (usize, Vec<String>) {
         for (id, _) in d.a.iter().chain(&d.b) {
             set(*id, home.clone());
         }
-        if d.coils.is_empty() && d.needs_coil {
+        if d.needs_coil && !known.contains(tag) {
             orphans.push(tag.clone());
         }
     }
@@ -229,25 +240,22 @@ impl PartialEq for Symbol {
     }
 }
 
-/// Devices in the drawing. Contacts belong to their coil and are not counted;
+/// Devices in the model and on all layouts. Contacts belong to their coil and are not counted;
 /// neither are junctions and other symbols without a tag prefix.
 pub fn parts(doc: &Document) -> Vec<Part> {
-    let mut coil_tags = std::collections::HashSet::new();
-    // The list may stand on a layout, the devices are in the model.
-    let list: Vec<(&'static Symbol, String, String)> = doc
-        .iter_in(MODEL)
-        .filter_map(|(_, e)| if let Kind::Insert(i) = &e.kind { Some(i) } else { None })
-        .filter_map(|i| {
-            let s = get(&i.block)?;
-            let tag = i.attr(TAG).unwrap_or("").to_string();
-            if s.role == Role::Coil {
-                coil_tags.insert(tag.clone());
-            }
-            Some((s, i.attr(VALUE).unwrap_or("").to_string(), tag))
-        })
-        .collect();
+    let coil_tags = with_coil(doc);
+    let text = |i: &Insert, k: &str| i.attr(k).unwrap_or_default().to_string();
+    // The value is often written at only one of the symbols of a device.
+    let mut values: HashMap<(&str, String), String> = HashMap::new();
+    for (_, _, i, s) in symbols(doc).filter(|x| !text(x.2, VALUE).is_empty()) {
+        values.entry((s.id, text(i, TAG))).or_insert_with(|| text(i, VALUE));
+    }
     let mut m: BTreeMap<(usize, String), Part> = BTreeMap::new();
-    for (s, value, tag) in list {
+    for (_, _, i, s) in symbols(doc) {
+        let (mut value, tag) = (text(i, VALUE), text(i, TAG));
+        if value.is_empty() && !tag.is_empty() {
+            value = values.get(&(s.id, tag.clone())).cloned().unwrap_or_default();
+        }
         let contact = matches!(s.role, Role::ContactA | Role::ContactB) && coil_tags.contains(&tag);
         if s.id == "JUNCTION" || contact || (s.prefix.is_empty() && !matches!(s.category, Category::Wiring | Category::Service)) {
             continue;

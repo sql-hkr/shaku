@@ -98,11 +98,12 @@ pub fn check(doc: &Document) -> Vec<Problem> {
     let t = doc.tables();
     let mut out = vec![];
     let seen = Seen::new(doc);
+    let names = Names::new(doc);
     for s in doc.all_spaces() {
         let other;
         let d = if s == doc.space() { doc } else { other = doc.view(s); &other };
         let from = out.len();
-        circuit(d, &mut out);
+        circuit(d, &names, &mut out);
         // What viewports show is as large as they make it, whatever scale it was drawn for.
         texts(d, seen.views.is_empty() || s != MODEL, &mut out);
         lines(d, &mut out);
@@ -230,7 +231,44 @@ fn name(id: Id, i: &Insert) -> String {
     }
 }
 
-fn circuit(doc: &Document, out: &mut Vec<Problem>) {
+/// Where the coils and the other devices of each name are. The contacts of a coil are often on other sheets.
+#[derive(Default)]
+struct Names {
+    coils: BTreeMap<String, Vec<(Space, Id)>>,
+    plain: BTreeMap<String, Vec<(Space, Id)>>,
+    /// The symbols with which a plain one is drawn.
+    kinds: HashMap<String, HashSet<&'static str>>,
+}
+
+impl Names {
+    fn new(doc: &Document) -> Names {
+        let mut n = Names::default();
+        for (at, id, i, s) in schematic::symbols(doc) {
+            let Some(tag) = i.attr(TAG).filter(|t| !t.is_empty()) else { continue };
+            match s.role {
+                Role::Coil => n.coils.entry(tag.into()).or_default().push((at, id)),
+                // The marks at both ends of a section or a grid line share their name, as do rooms and doors of one kind.
+                Role::Other if s.category.on_lines() && s.id != "JUNCTION" => {
+                    n.plain.entry(tag.into()).or_default().push((at, id));
+                    n.kinds.entry(tag.into()).or_default().insert(s.id);
+                }
+                _ => {}
+            }
+        }
+        n
+    }
+}
+
+/// `#4,#7, E-02: #31`: those of this sheet, then the others with theirs.
+fn by_sheet(doc: &Document, v: &[(Space, Id)]) -> String {
+    let sheets = v.chunk_by(|a, b| a.0 == b.0).map(|c| {
+        let list = ids(&c.iter().map(|x| x.1).collect::<Vec<_>>());
+        doc.tables().layout(c[0].0).filter(|_| c[0].0 != doc.space()).map_or(list.clone(), |l| format!("{}: {list}", l.name))
+    });
+    sheets.collect::<Vec<_>>().join(", ")
+}
+
+fn circuit(doc: &Document, names: &Names, out: &mut Vec<Problem>) {
     let symbols: Vec<(Id, &Insert, &Symbol)> =
         doc.iter().filter_map(|(id, e)| if let Kind::Insert(i) = &e.kind { get(&i.block).filter(|s| s.id != "JUNCTION").map(|s| (id, i, s)) } else { None }).collect();
     let nets = net::nets(doc);
@@ -294,29 +332,20 @@ fn circuit(doc: &Document, out: &mut Vec<Problem>) {
     }
 
     let tag = |i: &Insert| i.attr(TAG).unwrap_or_default().to_string();
-    let mut coils: BTreeMap<String, Vec<Id>> = BTreeMap::new();
-    let mut plain: BTreeMap<String, Vec<Id>> = BTreeMap::new();
-    for (id, i, s) in &symbols {
-        if !tag(i).is_empty() {
-            match s.role {
-                Role::Coil => coils.entry(tag(i)).or_default().push(*id),
-                // The marks at both ends of a section or a grid line share their name, as do rooms and doors of one kind.
-                Role::Other if s.category.on_lines() => plain.entry(tag(i)).or_default().push(*id),
-                _ => {}
-            }
-        }
-    }
-    for (t, v) in coils.iter().filter(|c| c.1.len() > 1) {
-        out.push(these(doc, m!("{} coils are called {}: {}", v.len(), t, ids(v)), v.clone(), &[]));
+    // Told once, on the first sheet that has one.
+    let twice = |v: &[(Space, Id)]| v.len() > 1 && v[0].0 == doc.space();
+    let all = |v: &[(Space, Id)]| v.iter().map(|x| x.1).collect::<Vec<_>>();
+    for (t, v) in names.coils.iter().filter(|c| twice(c.1)) {
+        out.push(these(doc, m!("{} coils are called {}: {}", v.len(), t, by_sheet(doc, v)), all(v), &[]));
     }
     // Buttons and switches may have several contacts of one name, but two lamps may not.
-    for (t, v) in plain.iter().filter(|c| c.1.len() > 1) {
-        let kinds: HashSet<&str> = symbols.iter().filter(|s| v.contains(&s.0)).map(|s| s.2.id).collect();
+    for (t, v) in names.plain.iter().filter(|c| twice(c.1)) {
+        let kinds = &names.kinds[t];
         if kinds.len() == 1 && !kinds.iter().any(|k| k.contains("PB") || k.contains("LS") || k.contains("SS")) {
-            out.push(these(doc, m!("{} devices are called {}: {}", v.len(), t, ids(v)), v.clone(), &[]));
+            out.push(these(doc, m!("{} devices are called {}: {}", v.len(), t, by_sheet(doc, v)), all(v), &[]));
         }
     }
-    let lost = symbols.iter().filter(|(_, i, s)| schematic::needs_coil(s, &tag(i)) && !coils.contains_key(&tag(i)));
+    let lost = symbols.iter().filter(|(_, i, s)| schematic::needs_coil(s, &tag(i)) && !names.coils.contains_key(&tag(i)));
     for (id, i, _) in lost {
         out.push(these(doc, m!("Contact {} has no coil", name(*id, i)), vec![*id], &[]));
     }
