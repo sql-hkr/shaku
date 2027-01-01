@@ -100,6 +100,13 @@ pub struct Settings {
     /// Only of a drawing that came from a JWW file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jw: Option<Arc<JwLook>>,
+    /// Number in `style::UNITS` of the unit a DXF is written in. 0 and all others are millimetres, as is everything in here.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unit: u8,
+}
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
 }
 
 /// How Jw_cad draws the lines and points of a file. Shaku has its own way and only gives this back.
@@ -128,6 +135,7 @@ impl Default for Settings {
             groups: vec![],
             pens: BTreeMap::new(),
             jw: None,
+            unit: 0,
         }
     }
 }
@@ -486,6 +494,56 @@ impl Document {
         if to != self.space() {
             Arc::make_mut(&mut self.tables).turn(to);
         }
+    }
+    /// Every length of the model times `k`, as when its unit changes. Sheets stay, and so does what dimensions say.
+    /// Of the blocks in `keep` the inserts change instead, since others of the same size may follow.
+    pub fn resize(&mut self, k: f64, keep: impl Fn(&str) -> bool) {
+        let at = self.space();
+        let inserts = |e: &mut Entity, k: f64| {
+            if let Kind::Insert(i) = &mut e.kind {
+                (i.sx, i.sy) = (i.sx * k, i.sy * k);
+            }
+        };
+        let kept = |e: &Entity| matches!(&e.kind, Kind::Insert(i) if keep(&i.block));
+        for space in self.all_spaces() {
+            self.switch(space);
+            let all: Vec<(Id, Entity)> = self.iter().map(|(i, e)| (i, e.as_ref().clone())).collect();
+            for (id, mut e) in all {
+                let stays = kept(&e);
+                match &mut e.kind {
+                    _ if space == MODEL => {
+                        in_unit(&mut e, k);
+                        if stays {
+                            inserts(&mut e, k);
+                        }
+                    }
+                    // Only what a sheet shows is in the unit of the model.
+                    Kind::Viewport(v) => (v.target, v.scale) = (v.target * k, v.scale * k),
+                    Kind::Insert(_) if !stays => inserts(&mut e, 1.0 / k),
+                    _ => continue,
+                }
+                self.replace(id, e);
+            }
+        }
+        self.switch(MODEL);
+        let t = self.tables_mut();
+        for (_, b) in t.blocks.iter_mut().filter(|(n, _)| !keep(n)) {
+            let b = Arc::make_mut(b);
+            b.base = b.base * k;
+            b.pins.iter_mut().for_each(|p| *p = *p * k);
+            for e in &mut b.entities {
+                in_unit(e, k);
+                if kept(e) {
+                    inserts(e, k);
+                }
+            }
+            b.attdefs.iter_mut().for_each(|a| a.text = a.text.transform(&Transform::scale(k, k)));
+        }
+        t.views.values_mut().for_each(|v| *v = BBox { min: v.min * k, max: v.max * k });
+        t.settings.groups.iter_mut().for_each(|g| g.scale *= k);
+        t.settings.scale *= k;
+        t.settings.dim.factor /= k;
+        self.switch(at);
     }
     /// The same drawing seen from another place.
     pub fn view(&self, space: Space) -> Document {
@@ -1504,5 +1562,19 @@ mod place_tests {
             }
         }
         assert!(d.len() > 500);
+    }
+}
+
+/// An object of a drawing in another unit. What dimensions say stays, as nobody has changed it.
+/// Inserts only move, for the block itself changes.
+pub fn in_unit(e: &mut Entity, k: f64) {
+    match &mut e.kind {
+        Kind::Insert(i) => i.pos = i.pos * k,
+        Kind::Dimension(d) => {
+            **d = d.transform(&Transform::scale(k, k));
+            d.style.scale *= k;
+            d.style.factor /= k;
+        }
+        o => *o = o.transform(&Transform::scale(k, k)),
     }
 }

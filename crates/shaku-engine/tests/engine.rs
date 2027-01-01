@@ -1564,3 +1564,28 @@ fn commands_started_on_the_selected_object() {
     s.submit("4");
     assert!(s.ask().is_some_and(|a| a.want == shaku_engine::Want::Pick));
 }
+
+#[test]
+fn the_unit_changes_what_numbers_mean() {
+    // 5000 of the file are metres now, so 5,000,000 mm here.
+    let mut s = run("LINE 0,0 5000,0\nDIM 0,0 5000,0 2500,800\nSYMBOL SEQ_A 1000,1000\n\nVIEW W a 0,0 10,10\nLAYOUT N S\nLAYOUT S S\nMVIEW S 100 10,10 110,60\nMODEL\nINSUNITS 6");
+    let insert = |s: &Session| s.doc.iter().find_map(|(_, e)| if let Kind::Insert(i) = &e.kind { Some((i.pos.x, i.sx)) } else { None }).unwrap();
+    let label = |s: &Session| s.doc.iter().find_map(|(_, e)| if let Kind::Dimension(d) = &e.kind { Some(d.label()) } else { None }).unwrap();
+    let seen = |s: &Session| s.doc.iter_in(s.doc.tables().layouts[0].id).find_map(|(_, e)| if let Kind::Viewport(v) = &e.kind { Some((v.scale, v.width)) } else { None }).unwrap();
+    let set = s.doc.settings().clone();
+    assert_eq!((set.unit, set.scale, set.dim.factor), (6, 1000.0, 0.001));
+    assert_eq!((s.doc.extents().max.x, insert(&s), label(&s), seen(&s)), (5e6, (1e6, 1000.0), "5000".into(), (1e5, 100.0)));
+    assert_eq!(s.doc.tables().views["a"].max.x, 10000.0);
+    // The symbol itself stays, so that the next one fits.
+    assert_eq!(s.doc.tables().blocks["SEQ_A"].pins, shaku_symbols::get("SEQ_A").unwrap().block().pins);
+    s.script("UNDO").unwrap();
+    assert_eq!((s.doc.settings().unit, s.doc.extents().max.x, insert(&s), seen(&s)), (0, 5000.0, (1000.0, 1.0), (100.0, 100.0)));
+    // There and back.
+    let s = run("LINE 0,0 5000,0\nINSUNITS 6\nINSUNITS 4");
+    assert_eq!((s.doc.settings().unit, s.doc.extents().max.x), (0, 5000.0));
+    for bad in ["3", "6.5", "-1"] {
+        assert!(Session::default().script(&format!("INSUNITS {bad}")).is_err(), "{bad}");
+    }
+    // There 4 is a way to show lengths, so it may not change the drawing here.
+    assert!(Session::default().script("-UNITS 4").is_err());
+}

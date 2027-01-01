@@ -113,6 +113,9 @@ fn load(p: &str) -> Result<shaku_core::Document, String> {
     if !lost.is_empty() {
         eprintln!("{p}: attached drawings not found, shown as they were: {}", lost.join(", "));
     }
+    if let Some(k) = r.unit_scale {
+        eprintln!("{p}: {}", m!("Converted to millimetres (factor {})", k));
+    }
     if !r.is_clean() {
         eprintln!("{p}: {}", m!("Not carried over: {}", files::skipped(&r)));
     }

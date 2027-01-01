@@ -3,7 +3,7 @@ use crate::{CUT_OFF, Error, Report};
 use encoding_rs::Encoding;
 use shaku_core::geom::*;
 use shaku_core::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
@@ -287,33 +287,39 @@ pub(crate) fn build(raw: Raw) -> (Document, Report) {
     }
 
     // Everything else in Shaku is millimetres.
-    let unit = match var("$INSUNITS", 70).unwrap_or(0.0) as i32 {
-        1 => 25.4,
-        2 => 304.8,
-        5 => 10.0,
-        6 => 1000.0,
-        14 => 100.0,
-        _ => 1.0,
-    };
+    let number = var("$INSUNITS", 70).unwrap_or(0.0) as u8;
+    let unit = style::unit(number).unwrap_or(1.0);
     let mut doc = Document::new();
     let mut ents = ents;
     if unit != 1.0 {
         c.report.unit_scale = Some(unit);
-        ents.iter_mut().for_each(|e| scale_entity(e, unit));
+        ents.iter_mut().for_each(|e| in_unit(e, unit));
         for b in c.tables.blocks.values_mut() {
             let b = Arc::make_mut(b);
             b.base = b.base * unit;
-            b.entities.iter_mut().for_each(|e| scale_entity(e, unit));
+            b.entities.iter_mut().for_each(|e| in_unit(e, unit));
             for a in &mut b.attdefs {
                 a.text = a.text.transform(&Transform::scale(unit, unit));
             }
         }
         // The paper keeps its size, one paper millimetre now covers more ground.
-        c.tables.settings.scale *= unit;
-        c.tables.settings.paper = Settings::default().paper;
+        let s = &mut c.tables.settings;
+        (s.unit, s.scale) = (number, s.scale * unit);
+        if s.paper.0 < 100.0 || s.paper.1 < 100.0 {
+            // A sheet in inches, most likely.
+            s.paper = Settings::default().paper;
+        }
+        // New dimensions have to go with those that are there.
+        let current = header.get("$DIMSTYLE").and_then(|o| o.s(2)).unwrap_or("Standard").trim().to_uppercase();
+        s.dim.factor = c.dimstyles.get(&current).map_or(1.0, |d| d.factor) / unit;
     }
     let limits = header.get("$PLIMMIN").and_then(|o| o.p(10)).zip(header.get("$PLIMMAX").and_then(|o| o.p(10)));
     let sheets = c.layouts(&objects, limits, unit);
+    // Pictures of dimensions and the like. Dimensions are drawn anew, so they would only pile up with every save.
+    let inside = c.tables.blocks.values().flat_map(|b| &b.entities);
+    let all = ents.iter().chain(sheets.iter().flat_map(|s| &s.entities)).chain(inside);
+    let used: HashSet<Arc<str>> = all.filter_map(|e| if let Kind::Insert(i) = &e.kind { Some(i.block.clone()) } else { None }).collect();
+    c.tables.blocks.retain(|n, _| !n.starts_with('*') || used.contains(n));
     *doc.tables_mut() = c.tables;
     for e in ents {
         doc.insert(e);
@@ -345,22 +351,6 @@ struct Sheet {
     paper: (f64, f64),
     active: bool,
     entities: Vec<Entity>,
-}
-
-fn scale_entity(e: &mut Entity, k: f64) {
-    match &mut e.kind {
-        // The block content is scaled already.
-        Kind::Insert(i) => i.pos = i.pos * k,
-        Kind::Dimension(d) => {
-            **d = d.transform(&Transform::scale(k, k));
-            d.style.scale *= k;
-            if !d.style.is_plain() {
-                // Written with a unit of its own, so the number has to stay.
-                d.style.factor /= k;
-            }
-        }
-        o => *o = o.transform(&Transform::scale(k, k)),
-    }
 }
 
 /// Text as displayed: `%%c` and `\U+XXXX` escapes resolved.
@@ -630,7 +620,7 @@ impl Ctx {
                     (v.center, v.width, v.height) = (v.center * k, v.width * k, v.height * k);
                 }
                 _ => {
-                    scale_entity(e, k);
+                    in_unit(e, k);
                     if let Kind::Insert(i) = &mut e.kind {
                         // Blocks are in millimetres of the model by now.
                         (i.sx, i.sy) = (i.sx * k / unit, i.sy * k / unit);

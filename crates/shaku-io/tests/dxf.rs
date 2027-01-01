@@ -474,3 +474,85 @@ fn names_that_become_the_same_stay_apart() {
     }
     assert!(changed_names(&sample(), Format::Dxf).is_empty() && changed_names(&d, Format::Jww).is_empty());
 }
+
+#[test]
+fn a_file_keeps_its_unit() {
+    let number = |g: &[(i32, String)], name: &str| g.iter().position(|x| x.1 == name).map(|i| g[i + 1].1.clone()).unwrap();
+    let lines = "0=LINE 10=204321 20=-45678.123 11=204326.25 21=0.1";
+    // Labels in the unit of the file, and in millimetres by a factor.
+    let style = |k: f64| format!("0=TABLE 2=DIMSTYLE 0=DIMSTYLE 2=mm 144={k:?} 271=2 0=DIMSTYLE 2=Standard 271=2 0=ENDTAB");
+    let dims = ["Standard", "mm"].map(|s| format!("0=DIMENSION 3={s} 70=0 10=0 20=7 13=0 23=0 14=5.25 24=0 50=0")).join(" ");
+    for (code, k) in style::UNITS {
+        let file = dxf(&[("HEADER", &format!("9=$INSUNITS 70={code} 9=$DIMSCALE 40=0.5 9=$LTSCALE 40=0.5")), ("TABLES", &style(k)), ("ENTITIES", &format!("{lines} {dims}"))]);
+        let (d, r) = load_bytes(&file, None).unwrap();
+        assert_eq!((r.unit_scale, d.settings().unit), (Some(k), code));
+        assert!(matches!(d.iter().next().unwrap().1.kind, Kind::Line { a, .. } if (a.x / (204321.0 * k) - 1.0).abs() < 1e-14));
+        let labels = |d: &Document| d.iter().filter_map(|(_, e)| if let Kind::Dimension(x) = &e.kind { Some(x.label()) } else { None }).collect::<Vec<_>>();
+        let said = ["5.25".to_string(), d.settings().dim.format(5.25 * k)];
+        assert_eq!(labels(&d), said, "{code}");
+        // By way of our own format as well.
+        let d = load_bytes(&save_bytes(&d, Format::Shaku).unwrap(), None).unwrap().0;
+        is_consistent(&d, Format::Dxf);
+        let g = groups(&d, Format::Dxf);
+        let head = ["$INSUNITS", "$DIMSCALE", "$LTSCALE"].map(|n| number(&g, n));
+        assert_eq!(head, [code.to_string().as_str(), "0.5", "0.5"]);
+        // Those before are of the blocks with the pictures of the dimensions.
+        let g = &g[g.iter().position(|x| x.1 == "ENTITIES").unwrap()..];
+        let at = [10, 20, 11, 21].map(|c| of(g, |k| k == "LINE", c)[0]);
+        assert_eq!(at, ["204321.0", "-45678.123", "204326.25", "0.1"], "{code}");
+        assert_eq!(of(g, |k| k == "DIMENSION", 42), ["5.25", "5.25"]);
+        let back = load_bytes(&save_bytes(&d, Format::Dxf).unwrap(), None).unwrap().0;
+        assert_eq!(labels(&back), said, "{code}");
+        // R12 has no place for it, so it gets what programs expect that do not ask.
+        let r12 = load_bytes(&save_bytes(&d, Format::DxfR12).unwrap(), None).unwrap();
+        assert!(r12.1.unit_scale.is_none() && matches!(r12.0.iter().next().unwrap().1.kind, Kind::Line { a, .. } if (a.x / (204321.0 * k) - 1.0).abs() < 1e-14));
+    }
+    // Without a unit nothing is turned into anything.
+    for head in ["", "9=$INSUNITS 70=0", "9=$INSUNITS 70=4"] {
+        let (d, r) = load_bytes(&dxf(&[("HEADER", head), ("ENTITIES", lines)]), None).unwrap();
+        assert_eq!((r.unit_scale, d.settings().unit), (None, 0));
+        let g = groups(&d, Format::Dxf);
+        assert_eq!((number(&g, "$INSUNITS").as_str(), of(&g, |k| k == "LINE", 10)[0]), ("4", "204321.0"));
+        assert!(!String::from_utf8(save_bytes(&d, Format::Shaku).unwrap()).unwrap().contains("\"unit\""));
+    }
+}
+
+/// The same drawing in any unit: blocks, texts and sheets as well.
+#[test]
+fn every_object_survives_a_unit() {
+    let mut sheets = with_layouts();
+    sheets.tables_mut().blocks.insert("dot".into(), Arc::new(Block { entities: vec![Entity { props: Props::default(), kind: Kind::Circle { c: vec2(1., 0.), r: 2. } }], ..Block::default() }));
+    sheets.add(Kind::Insert(Insert { sx: 3.0, sy: 3.0, ..Insert::new("dot", vec2(50., 60.)) }));
+    for (mut d, (code, _)) in [sample(), sheets].iter().flat_map(|d| style::UNITS.map(|u| (d.snapshot(), u))) {
+        d.tables_mut().settings.unit = code;
+        d.tables_mut().settings.paper = (841.0, 594.0);
+        is_consistent(&d, Format::Dxf);
+        let (r, report) = load_bytes(&save_bytes(&d, Format::Dxf).unwrap(), None).unwrap();
+        assert!(report.is_clean(), "{report:?}");
+        assert!((r.settings().scale / d.settings().scale - 1.0).abs() < 1e-12 && (r.settings().paper.0 - 841.0).abs() < 1e-9);
+        let (a, b): (Vec<_>, Vec<_>) = (d.everywhere().collect(), r.everywhere().collect());
+        assert_eq!(a.len(), b.len());
+        for (x, y) in a.iter().zip(&b) {
+            assert_eq!(x.0, y.0);
+            close(&d, x.2, &r, y.2, 1e-6);
+            match (&x.2.kind, &y.2.kind) {
+                (Kind::Dimension(x), Kind::Dimension(y)) => assert_eq!(x.label(), y.label()),
+                (Kind::Viewport(x), Kind::Viewport(y)) => assert!((x.scale - y.scale).abs() < 1e-9 && x.target.near(y.target, 1e-6)),
+                (Kind::Insert(x), Kind::Insert(y)) => assert!((x.sx - y.sx).abs() < 1e-9 && x.attrs == y.attrs),
+                _ => {}
+            }
+        }
+    }
+}
+
+#[test]
+fn pictures_of_dimensions_do_not_pile_up() {
+    let first = save_bytes(&sample(), Format::Dxf).unwrap();
+    let d = load_bytes(&first, None).unwrap().0;
+    assert_eq!(d.tables().blocks.keys().map(|n| &**n).collect::<Vec<_>>(), ["機器"]);
+    assert!(changed_names(&d, Format::Dxf).is_empty());
+    // One that is used stays.
+    let used = dxf(&[("BLOCKS", "0=BLOCK 2=*U1 10=0 20=0 0=POINT 10=1 20=1 0=ENDBLK 0=BLOCK 2=*U2 10=0 20=0 0=POINT 10=1 20=1 0=ENDBLK"), ("ENTITIES", "0=INSERT 2=*U1 10=0 20=0")]);
+    let d = load_bytes(&used, None).unwrap().0;
+    assert_eq!((d.len(), d.tables().blocks.keys().map(|n| &**n).collect::<Vec<_>>()), (1, vec!["*U1"]));
+}
