@@ -1,5 +1,6 @@
 use shaku_core::*;
-use shaku_io::{Format, load_bytes, save_bytes};
+use shaku_io::{Format, changed_names, load_bytes, save_bytes};
+use std::collections::HashSet;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
@@ -360,4 +361,116 @@ fn images_by_name() {
     // Without its definition nobody knows which picture it is.
     let (_, r) = load_bytes(&dxf(&[("ENTITIES", ents)]), None).unwrap();
     assert_eq!(r.skipped.get("IMAGE"), Some(&1));
+}
+
+/// Groups of a written file: a code and its value.
+fn groups(d: &Document, f: Format) -> Vec<(i32, String)> {
+    let bytes = save_bytes(d, f).unwrap();
+    let text = if f == Format::DxfR12 { encoding_rs::SHIFT_JIS.decode(&bytes).0.into_owned() } else { String::from_utf8(bytes).unwrap() };
+    let lines: Vec<&str> = text.lines().collect();
+    lines.chunks(2).map(|c| (c[0].trim().parse().unwrap(), c[1].to_string())).collect()
+}
+
+/// Names of one kind of record, and the values of a code in one kind of object, which refer to them.
+fn of(g: &[(i32, String)], kind: impl Fn(&str) -> bool, code: i32) -> Vec<&str> {
+    let objects = g.chunk_by(|_, b| b.0 != 0).filter(|o| kind(&o[0].1));
+    objects.filter_map(|o| o.iter().find(|x| x.0 == code)).map(|x| x.1.as_str()).collect()
+}
+
+/// Everything in the file has a name and a handle of its own, and what refers to them finds them.
+/// Read without `load_bytes`, which would not notice what both sides get wrong.
+fn is_consistent(d: &Document, f: Format) {
+    let g = groups(d, f);
+    let unique = |kind: &str, code: i32| {
+        let v: Vec<String> = of(&g, |k| k == kind, code).iter().map(|s| s.to_uppercase()).collect();
+        let set: HashSet<String> = v.iter().cloned().collect();
+        assert!(set.len() == v.len() && !set.contains(""), "{f:?} {kind}: {v:?}");
+        set
+    };
+    let (layers, linetypes, blocks) = (unique("LAYER", 2), unique("LTYPE", 2), unique("BLOCK", 2));
+    let found = |set: &HashSet<String>, used: Vec<&str>, more: &[&str]| {
+        for n in used.iter().map(|n| n.to_uppercase()) {
+            assert!(set.contains(&n) || more.contains(&n.as_str()), "{f:?}: {n} is not in {set:?}");
+        }
+    };
+    found(&layers, of(&g, |k| !matches!(k, "SECTION" | "LAYER"), 8), &[]);
+    found(&layers, of(&g, |k| k == "SECTION", 8), &[]);
+    found(&linetypes, of(&g, |k| !matches!(k, "LAYOUT" | "VPORT"), 6), &["BYLAYER", "BYBLOCK"]);
+    found(&blocks, of(&g, |k| matches!(k, "INSERT" | "DIMENSION"), 2), &[]);
+    if f == Format::DxfR12 {
+        return;
+    }
+    assert_eq!(unique("BLOCK_RECORD", 2), blocks);
+    // The name of a layout comes second, after the one of its page setup.
+    let tabs: Vec<String> = g.iter().enumerate().filter(|(_, x)| x.1 == "AcDbLayout").map(|(i, _)| g[i + 1].1.to_uppercase()).collect();
+    assert_eq!(tabs.iter().collect::<HashSet<_>>().len(), tabs.len(), "{tabs:?}");
+    found(&unique("STYLE", 2), of(&g, |k| matches!(k, "TEXT" | "MTEXT" | "ATTRIB" | "ATTDEF"), 7), &[]);
+    found(&unique("DIMSTYLE", 2), of(&g, |k| k == "DIMENSION", 3), &[]);
+    // The seed in the header is above all of them.
+    let hex = |s: &str| u64::from_str_radix(s, 16).unwrap();
+    let mut handles: Vec<u64> = of(&g, |k| !matches!(k, "SECTION" | "DIMSTYLE"), 5).into_iter().chain(of(&g, |k| k == "DIMSTYLE", 105)).map(hex).collect();
+    handles.sort();
+    assert!(handles.windows(2).all(|w| w[0] < w[1]), "a handle comes twice");
+    let seed = g.iter().position(|x| x.1 == "$HANDSEED").map(|i| hex(&g[i + 1].1)).unwrap();
+    assert!(seed > *handles.last().unwrap());
+    for (code, v) in &g {
+        // Owners and other pointers; 0 stands for nothing.
+        if matches!(code, 330..=369 | 390..=399) {
+            assert!(hex(v) == 0 || handles.binary_search(&hex(v)).is_ok(), "{code} {v} leads nowhere");
+        }
+    }
+}
+
+#[test]
+fn what_is_written_holds_together() {
+    for f in [Format::Dxf, Format::DxfR12] {
+        is_consistent(&Document::new(), f);
+        is_consistent(&sample(), f);
+        is_consistent(&with_layouts(), f);
+    }
+}
+
+#[test]
+fn names_that_become_the_same_stay_apart() {
+    let mut d = Document::new();
+    let t = d.tables_mut();
+    // A block for each name: a circle as large as its number, and an insert at as many times 100.
+    let names = ["a/b", "a?b", "a_b", "A_B", "a b", "", "a_b_2"];
+    for (i, n) in names.iter().enumerate() {
+        let circle = Entity { props: Props::default(), kind: Kind::Circle { c: Vec2::ZERO, r: i as f64 + 1.0 } };
+        t.blocks.insert((*n).into(), Arc::new(Block { entities: vec![circle], ..Block::default() }));
+    }
+    for n in ["Dash:1", "dash*1", "BYLAYER"] {
+        t.linetypes.push(Linetype { name: n.into(), description: String::new(), pattern: vec![1.0, -1.0] });
+    }
+    t.linetypes.push(Linetype { name: "Plain".into(), description: String::new(), pattern: vec![] });
+    let layers: Vec<LayerId> = [("w/1", "Dash:1"), ("w?1", "dash*1"), ("W_1", "Plain"), ("ß", "BYLAYER"), ("SS", "gone")]
+        .map(|(n, l)| t.add_layer(Layer { linetype: l.into(), ..Layer::new(n) }))
+        .into();
+    for (i, n) in names.iter().enumerate() {
+        d.add(Kind::Insert(Insert::new(*n, vec2(i as f64 * 100.0, 0.0))));
+    }
+    for (i, l) in layers.iter().enumerate() {
+        let props = Props { layer: *l, linetype: LinetypeRef::Named("dash*1".into()), ..Props::default() };
+        d.insert(Entity { props, kind: Kind::Point { p: vec2(0.0, i as f64) } });
+    }
+    for f in [Format::Dxf, Format::DxfR12] {
+        is_consistent(&d, f);
+        let (r, report) = load_bytes(&save_bytes(&d, f).unwrap(), None).unwrap();
+        assert!(report.is_clean(), "{report:?}");
+        let sizes: Vec<(f64, f64)> = r.iter().filter_map(|(_, e)| match &e.kind {
+            Kind::Insert(i) => match r.tables().blocks[&i.block].entities[0].kind {
+                Kind::Circle { r, .. } => Some((i.pos.x, r)),
+                _ => None,
+            },
+            _ => None,
+        }).collect();
+        assert_eq!(sizes, [1., 2., 3., 4., 5., 6., 7.].map(|n| ((n - 1.) * 100., n)), "{f:?}");
+        let used: HashSet<LayerId> = r.iter().filter(|(_, e)| matches!(e.kind, Kind::Point { .. })).map(|(_, e)| e.props.layer).collect();
+        assert_eq!(used.len(), 5, "{f:?}");
+        // What is allowed stays, and of two that differ only in case the first.
+        let changed = changed_names(&d, f);
+        assert!(!changed.iter().any(|(a, _)| a == "A_B" || a == "a_b_2"), "{changed:?}");
+    }
+    assert!(changed_names(&sample(), Format::Dxf).is_empty() && changed_names(&d, Format::Jww).is_empty());
 }

@@ -197,6 +197,14 @@ pub fn lost_pictures(doc: &Document, format: Format) -> usize {
     }
 }
 
+/// Names the format does not allow, or has already for something else, and what is written for them.
+pub fn changed_names(doc: &Document, format: Format) -> Vec<(String, String)> {
+    match format {
+        Format::Dxf | Format::DxfR12 => dxf::Names::of(doc, format == Format::DxfR12).changed,
+        _ => vec![],
+    }
+}
+
 /// Texts whose fonts are not written.
 pub fn lost_fonts(doc: &Document, format: Format) -> usize {
     match format {

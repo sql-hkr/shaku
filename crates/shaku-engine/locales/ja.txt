@@ -608,6 +608,7 @@ automatic line breaks of texts = 文字の自動折り返し
 hatch pattern {} (drawn as ANSI31) = ハッチングの模様 {}（ANSI31で表示）
 Written as JWW Ver. 7.00, since the drawing holds picture files. Older versions of Jw_cad cannot open it. = 画像ファイルを含むため、JWWのVer.7.00形式で保存しました。これより古いJw_cadでは開けません。
 In DXF R12, dimensions, hatches and the texts of symbols become plain lines and texts. Keep a .shaku file to edit them later. = DXF R12では、寸法・ハッチング・記号の文字はただの線と文字になります。後で編集するときのために.shakuでも保存してください。
+DXF does not allow {} of the names, or has them already. They were changed, such as {} to {}. = {}個の名前は、DXFで使えないか、ほかの名前と重なるため、変更して書き出しました（例: {} → {}）。
 DXF cannot hold the picture files. Only the frames of {} images were written. = DXFには画像ファイルを保存できません。{}個の画像は枠だけを書き出しました。
 Image = 画像
 Dim scale linear = 計測尺度

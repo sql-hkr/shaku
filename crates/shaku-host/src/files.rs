@@ -239,6 +239,9 @@ pub fn changes(doc: &Document, path: &Path, r12: bool) -> Vec<(bool, Msg)> {
     if n > 0 {
         out.push((false, m!("The font names of {} texts are not written to DXF.", n)));
     }
+    if let Some((renamed, (a, b))) = format.map(|f| shaku_io::changed_names(doc, f)).and_then(|v| Some((v.len(), v.into_iter().next()?))) {
+        out.push((false, m!("DXF does not allow {} of the names, or has them already. They were changed, such as {} to {}.", renamed, a, b)));
+    }
     let n = format.map_or(0, |f| shaku_io::lost_layouts(doc, f));
     if n > 0 {
         out.push((true, m!("The format has no layouts. Only the model was written, not the {} layouts.", n)));
