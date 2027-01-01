@@ -100,6 +100,11 @@ Dependencies go one way only, from top to bottom.
   The real files at hand hold only the usual font, so the numbers for bold and italic come from the published format alone.
 - Pictures are kept as `Kind::Image` with their position, size and contents, and writing restores them. If Jw_cad was told to show a part of one,
   only a frame and the file name are shown: what those numbers mean is not known.
+- The patterns of the line types and the way points are drawn are kept for writing them back (`Settings::jw`). Shaku draws its own dashes.
+  Drawings made in Shaku get the table of Jw_cad's own files.
+- A temporary point (仮点) is a point with the line type `AUXILIARY`, which is not printed either.
+- Jw_cad 10 saves settings such as `Printer_PaperSize = 0` as texts 1 m below the middle of the sheet. They are not read: they would make the
+  extents huge, and Jw_cad puts them in again.
 
 - Text is Shift_JIS. Characters without a code turn into `〓`, so the window asks before writing, and the CLI and MCP
   add a warning to the result. DXF R12 writes them as `\U+XXXX` (in UTF-16 units), so nothing is lost there.

@@ -11,6 +11,7 @@ pub(crate) use write::quads;
 pub use write::write;
 
 use shaku_core::TextFont;
+use shaku_core::document::JwLook;
 use std::sync::Arc;
 
 /// The font Jw_cad gives a text unless told otherwise.
@@ -43,12 +44,44 @@ const STYLES: [(u8, &str); 13] = [
     (6, "CENTER"),
     (7, "PHANTOM2"),
     (8, "PHANTOM"),
-    (9, "AUXILIARY"),
+    (AUXILIARY, "AUXILIARY"),
     (16, "CENTER2"),
     (17, "CENTER"),
     (18, "PHANTOM2"),
     (19, "PHANTOM"),
 ];
+
+/// For drawings that did not come from Jw_cad: the line types its own files have.
+const LOOK: JwLook = JwLook {
+    lines: [
+        [0x9999_9999, 4, 1, 10],
+        [0xC3C3_C3C3, 8, 1, 10],
+        [0xE7E7_E7E7, 8, 1, 10],
+        [0xF99F_F99F, 16, 1, 10],
+        [0xFFF9_9FFF, 32, 1, 10],
+        [0xF24F_F24F, 16, 1, 10],
+        [0xFFF2_4FFF, 32, 1, 10],
+        [0x2222_2222, 4, 1, 10],
+    ],
+    rough: [
+        [0xCCB2_B32A, 1, 3, 1, 5],
+        [0xCCB2_B32A, 1, 4, 1, 10],
+        [0xCCB2_B32A, 2, 5, 2, 15],
+        [0xCCB2_B32A, 2, 6, 2, 20],
+        [0xCCB2_B32A, 2, 7, 2, 25],
+    ],
+    long: [
+        [0xFFF9_9FFF, 32, 2, 20],
+        [0xFFF2_4FFF, 32, 2, 20],
+        [0xFFFE_7FFF, 32, 2, 20],
+        [0xFFFE_7FFF, 32, 4, 40],
+    ],
+    discs: [0, 1],
+    radii: [0.5; 10],
+};
+
+/// The style that is never printed, as temporary points are not either.
+const AUXILIARY: u8 = 9;
 
 /// Sheet codes and sizes in millimetres.
 const PAPERS: [(u32, f64, f64); 13] = [

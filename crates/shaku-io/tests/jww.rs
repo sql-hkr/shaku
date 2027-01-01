@@ -239,3 +239,66 @@ fn block_names_and_sxf_marks_survive() {
     assert_eq!(names, [("柱 H-300".to_string(), None), ("設備".to_string(), Some('4'))]);
     assert!(r.iter().all(|(_, e)| matches!(&e.kind, Kind::Insert(i) if r.tables().blocks.contains_key(&i.block))));
 }
+
+/// Where a text or an object of a class begins in the file.
+fn find(b: &[u8], what: &[u8]) -> usize {
+    b.windows(what.len()).position(|w| w == what).unwrap()
+}
+
+#[test]
+fn settings_of_jw_cad_are_not_texts() {
+    // Jw_cad 10 writes them at 0,-1000 on paper, in the construction pen and line type.
+    let file = |content: &str, aux: bool| {
+        let mut d = Document::new();
+        d.tables_mut().settings.scale = 50.0;
+        d.add(Kind::Text(Text { cell: true, ..Text::new(vec2(210.0, 148.5 - 1000.0) * 50.0, 150.0, content) }));
+        d.add(Kind::Line { a: Vec2::ZERO, b: vec2(100.0, 0.0) });
+        let mut b = save_bytes(&d, Format::Jww).unwrap();
+        if aux {
+            // Behind the class: the curve number, then the line type and the pen.
+            let at = find(&b, b"CDataMoji") + 9 + 4;
+            assert_eq!(b[at..at + 3], [1, 2, 0]);
+            b[at..at + 3].copy_from_slice(&[9, 9, 0]);
+        }
+        load_bytes(&b, None).unwrap().0.iter().filter(|(_, e)| matches!(e.kind, Kind::Text(_))).count()
+    };
+    assert_eq!(file("Printer_PaperSize = 0", true), 0);
+    assert_eq!(file("View_Direct2d = 1", true), 0);
+    // Anything else there is a text of the drawing.
+    assert_eq!(file("Printer_PaperSize = 0", false), 1);
+    assert_eq!(file("W = 900", true), 1);
+    assert_eq!(file("平面図 = 1", true), 1);
+}
+
+#[test]
+fn line_types_and_points_look_the_same_again() {
+    let mut d = Document::new();
+    d.add(Kind::Point { p: vec2(1.0, 2.0) });
+    let aux = Props { linetype: LinetypeRef::Named("AUXILIARY".into()), ..Props::default() };
+    d.insert(Entity { props: aux.clone(), kind: Kind::Point { p: vec2(3.0, 4.0) } });
+    let words = |v: &[u32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let mut b = save_bytes(&d, Format::Jww).unwrap();
+    // A drawing of our own gets the dashes of Jw_cad's own files: 2 on, 2 off, one dot each.
+    let at = find(&b, &words(&[0x9999_9999, 4, 1, 10]));
+    // 8 line types, 5 rough ones, 4 long ones, then the two switches for points.
+    let switches = at + 8 * 16 + 5 * 20 + 4 * 16;
+    assert_eq!(b[switches..switches + 8], words(&[0, 1]));
+    // Another table, points as discs on the screen only, pen 9 with a radius of 1.25 mm.
+    b[at..at + 16].copy_from_slice(&words(&[0xF0F0_F0F0, 8, 3, 15]));
+    b[switches - 16..switches + 8].copy_from_slice(&words(&[0xFF00_FF00, 16, 5, 30, 1, 0]));
+    b[at - 8..at].copy_from_slice(&1.25f64.to_le_bytes());
+
+    let (r, report) = load_bytes(&b, None).unwrap();
+    assert!(report.is_clean());
+    let kinds: Vec<_> = r.iter().map(|(_, e)| e.props.linetype.clone()).collect();
+    assert_eq!(kinds, [LinetypeRef::Named("Continuous".into()), aux.linetype]);
+    // Through .shaku as well.
+    let (s, _) = load_bytes(&save_bytes(&r, Format::Shaku).unwrap(), None).unwrap();
+    for d in [&r, &s] {
+        assert!(save_bytes(d, Format::Jww).unwrap() == b, "the file changed");
+    }
+    // A radius that is no number would spoil the .shaku file.
+    b[at - 8..at].copy_from_slice(&f64::NAN.to_le_bytes());
+    let (r, _) = load_bytes(&b, None).unwrap();
+    assert!(load_bytes(&save_bytes(&r, Format::Shaku).unwrap(), None).is_ok());
+}

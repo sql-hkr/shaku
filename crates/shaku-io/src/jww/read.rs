@@ -1,7 +1,7 @@
 use super::archive::Reader;
 use super::*;
 use crate::{Error, Report};
-use shaku_core::document::LayerGroup;
+use shaku_core::document::{JwLook, LayerGroup};
 use shaku_core::*;
 use std::collections::{BTreeMap, HashSet};
 use std::f64::consts::TAU;
@@ -91,13 +91,17 @@ pub fn read(data: &[u8]) -> R<(Document, Report)> {
     r.skip(8 * 11)?; // parallel line distances
     r.skip(8 * 10)?; // pens on the screen
     let mut pens = [0; 10];
-    for p in &mut pens {
+    let mut look = LOOK;
+    for (p, radius) in pens.iter_mut().zip(&mut look.radii) {
         r.skip(4)?;
         *p = r.u32()?;
-        r.skip(8)?;
+        *radius = Some(r.f64()?).filter(|v| v.is_finite()).unwrap_or(*radius);
     }
-    r.skip(16 * 8 + 20 * 5 + 16 * 4)?; // line styles
-    r.skip(4 * 10)?; // drawing and printing switches
+    let JwLook { lines, rough, long, discs, .. } = &mut look;
+    for v in lines.as_flattened_mut().iter_mut().chain(rough.as_flattened_mut()).chain(long.as_flattened_mut()).chain(discs) {
+        *v = r.u32()?;
+    }
+    r.skip(4 * 8)?; // drawing and printing switches
     let dpi = if version >= 600 && r.u32()? / 10 % 10 == 2 { 600.0 } else { 300.0 };
     if version < 600 {
         r.skip(4)?;
@@ -155,6 +159,7 @@ pub fn read(data: &[u8]) -> R<(Document, Report)> {
                 t.settings.pens.insert(PEN_ACI[n], mm.min(5.0));
             }
         }
+        t.settings.jw = Some(Arc::new(look));
         t.settings.dim.arrow = Arrow::Dot;
         t.settings.dim.comma = true;
         t.settings.dim.decimals = 0;
@@ -215,6 +220,15 @@ fn pictures(rest: &[u8]) -> Option<Pictures> {
         }
         r.rest().is_empty().then_some(Pictures { files, wide, rest: None })
     })
+}
+
+/// Jw_cad 10 keeps settings of its own, such as `Printer_PaperSize = 0`, as texts far below the sheet.
+/// It puts them in again whenever it saves, so they are not part of the drawing.
+fn setting(b: &Base, pos: Vec2, s: &str) -> bool {
+    let word = |n: &str| n.contains('_') && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
+    (b.style, b.color) == (AUXILIARY, 9)
+        && pos.near(vec2(0.0, -1000.0), 1e-6)
+        && s.split_once(" = ").is_some_and(|(n, v)| word(n) && v.trim().parse::<f64>().is_ok())
 }
 
 /// `^@BM<file>,width,height,…` of a text record.
@@ -378,18 +392,18 @@ impl Ctx {
                     push(self, &b, curve.into());
                 }
                 "CDataTen" => {
-                    let (b, p, _, code) = self.dot(r, k)?;
+                    let (b, p, temporary, code) = self.dot(r, k)?;
                     if code != 0 {
                         self.report.skip("point marker shape");
                     }
-                    push(self, &Base { style: 1, ..b }, Kind::Point { p });
+                    push(self, &Base { style: if temporary { AUXILIARY } else { 1 }, ..b }, Kind::Point { p });
                 }
                 "CDataMoji" => {
                     let (b, t) = self.text(r, k)?;
                     // Pictures are texts that start with "^@BM".
                     if let Some(i) = image(&t, k(&b)) {
                         push(self, &Base { style: 1, width: 0, ..b }, Kind::Image(i));
-                    } else if !t.content.trim().is_empty() {
+                    } else if !t.content.trim().is_empty() && !(real && setting(&b, t.pos / k(&b), &t.content)) {
                         push(self, &Base { style: 1, width: 0, ..b }, Kind::Text(t));
                     }
                 }

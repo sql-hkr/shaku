@@ -1,6 +1,7 @@
 use super::archive::Writer;
 use super::*;
 use crate::Error;
+use shaku_core::document::JwLook;
 use shaku_core::entity::loop_points;
 use shaku_core::style::aci_rgb;
 use shaku_core::*;
@@ -26,7 +27,8 @@ enum Rec {
     Line(Vec2, Vec2),
     /// centre, radius, start, sweep, tilt, flatness, full
     Arc(Vec2, f64, f64, f64, f64, f64, bool),
-    Point(Vec2),
+    /// place, temporary
+    Point(Vec2, bool),
     Text(Text),
     /// A picture: caption position, size and angle, and the string.
     Image(Text),
@@ -146,6 +148,7 @@ impl Ctx<'_> {
     fn header(&self, w: &mut Writer, names: &[String]) {
         let t = self.doc.tables();
         let s = &t.settings;
+        let look: &JwLook = s.jw.as_deref().unwrap_or(&LOOK);
         w.out.extend(b"JwwData.");
         w.u32(self.version);
         w.string("");
@@ -214,28 +217,13 @@ impl Ctx<'_> {
         for (n, p) in PENS.into_iter().enumerate() {
             let mm = s.pens.get(&PEN_ACI[n]).filter(|_| n > 0).copied().unwrap_or(0.25);
             w.u32s(&[colorref(if n == 0 { p } else { Rgb(0, 0, 0) }), ((mm * 100.0).round() as u32).clamp(1, 500)]);
-            w.f64(0.5);
+            w.f64(look.radii[n]);
         }
-        // Styles: bit pattern, dots per unit, pitch, print pitch.
-        for (bits, dots, pitch) in [
-            (0xF0F0_F0F0u32, 8, 2),
-            (0xFFC0_FFC0, 16, 2),
-            (0xCCCC_CCCC, 4, 2),
-            (0xFFFF_18FF, 32, 2),
-            (0xFFFF_18FF, 32, 4),
-            (0xFFF1_8C7F, 32, 2),
-            (0xFFF1_8C7F, 32, 4),
-            (0x8888_8888, 4, 2),
-        ] {
-            w.u32s(&[bits, dots, pitch, 10]);
-        }
-        for i in 0..5 {
-            w.u32s(&[0xFFFF_FFFF, i + 1, 10, i + 1, 10]);
-        }
-        for (bits, pitch) in [(0xFFFF_18FFu32, 4), (0xFFFF_18FF, 8), (0xFFF1_8C7F, 4), (0xFFF1_8C7F, 8)] {
-            w.u32s(&[bits, 32, pitch, 20]);
-        }
-        w.u32s(&[0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 20]);
+        look.lines.iter().for_each(|l| w.u32s(l));
+        look.rough.iter().for_each(|l| w.u32s(l));
+        look.long.iter().for_each(|l| w.u32s(l));
+        w.u32s(&look.discs);
+        w.u32s(&[1, 0, 0, 1, 0, 0, 0, 0, 20]);
         w.u32s(&[0; 5]);
         w.f64s(&[0.0; 5]);
         w.f64s(&[0.0; 4]);
@@ -357,7 +345,7 @@ impl Ctx<'_> {
             }
         };
         match &e.kind {
-            Kind::Point { p } => put(Rec::Point(*p * k)),
+            Kind::Point { p } => put(Rec::Point(*p * k, self.style(e) == AUXILIARY)),
             Kind::Text(t) => {
                 for mut l in t.split_lines(true) {
                     l.pos = l.pos * k;
@@ -431,7 +419,7 @@ impl Ctx<'_> {
             let class = match i.rec {
                 Rec::Line(..) => "CDataSen",
                 Rec::Arc(..) => "CDataEnko",
-                Rec::Point(_) => "CDataTen",
+                Rec::Point(..) => "CDataTen",
                 Rec::Text(_) | Rec::Image(_) => "CDataMoji",
                 Rec::Solid(_) => "CDataSolid",
                 Rec::Block(..) => "CDataBlock",
@@ -445,9 +433,9 @@ impl Ctx<'_> {
                     w.f64s(&[c.x, c.y, *r, *s, *sweep, *tilt, *flat]);
                     w.u32(*full as u32);
                 }
-                Rec::Point(p) => {
+                Rec::Point(p, temporary) => {
                     w.f64s(&[p.x, p.y]);
-                    w.u32(0);
+                    w.u32(*temporary as u32);
                 }
                 Rec::Text(t) | Rec::Image(t) => {
                     let end = t.pos + Vec2::polar(t.rotation, t.line_width(&t.content));
