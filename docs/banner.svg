@@ -57,7 +57,7 @@
 <path d="M812 212L724 812L744 812L761 812L777 812L789 812Z" fill="#85e3a8"></path>
 <path d="M812 212L789 812L799 812L806 812L811 812L812 812Z" fill="#78d59c"></path>
 </g>
-<text class="b" x="176" y="52">Shaku <tspan class="m">v0.1.0</tspan></text>
+<text class="b" x="176" y="52">Shaku <tspan class="m">v0.1.1</tspan></text>
 <text class="t" x="176" y="80">A light and fast 2D CAD in Rust</text>
 <text class="m" x="176" y="104">Reads and writes JWW and DXF, reads DWG</text>
 <text class="m" x="176" y="128">AI draws through its MCP server, you watch and check</text>
