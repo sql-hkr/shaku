@@ -103,6 +103,8 @@ impl Feed {
                 if over {
                     break;
                 }
+                // The window goes by the time of the file, which moves in steps of up to 16 ms.
+                std::thread::sleep(Duration::from_millis(20));
             }
         });
         Ok(Feed { dir, lock: Some(lock), jobs: Some(jobs), worker: Some(worker) })
