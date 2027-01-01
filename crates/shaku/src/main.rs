@@ -60,8 +60,11 @@ fn main() {
     }
     // On macOS the icon belongs to the app, in all its sizes. An empty one keeps egui from putting its own there.
     let icon = if cfg!(target_os = "macos") { egui::IconData::default() } else { eframe::icon_data::from_png_bytes(include_bytes!("../icon/icon.png")).unwrap_or_default() };
+    // Windows puts a new window a little to the right and down, so that on many screens the command line ends up below the
+    // edge. Only the first start: after that the size of the last time counts.
+    let maximized = cfg!(windows) && !shot.on();
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_icon(icon).with_title("Shaku").with_app_id("shaku").with_inner_size(size).with_min_inner_size([760.0, 480.0]),
+        viewport: egui::ViewportBuilder::default().with_icon(icon).with_title("Shaku").with_app_id("shaku").with_inner_size(size).with_min_inner_size([760.0, 480.0]).with_maximized(maximized),
         multisampling: SAMPLES,
         depth_buffer: gpu::DEPTH,
         persist_window: !shot.on(),
