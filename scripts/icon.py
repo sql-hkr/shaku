@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Draw the icon: icon.py icon | small | banner (the moving picture at the top of README.md). SVG; scripts/icon-macos.sh makes the rest.
+"""Draw the icon: icon.py icon | small | banner (the moving picture at the top of README.md) as SVG, or ico PNG... as one .ico; scripts/icon-macos.sh makes the rest.
 
 One solid that is a square from the front, a circle from above and a triangle from the side, as in the three views of a
 drawing: the hull of a circle and of a line as long as its diameter above it. The icon is the view from the front.
 """
-import html, math, pathlib, re, sys
+import html, math, pathlib, re, struct, sys
 
 HOLD = 0.34  # of each third of the turn, standing still
 DARK = (14, 17, 22)
@@ -144,5 +144,12 @@ if what == 'icon':
     print(svg(FRONT, 16, 104, 181, 248, 8, ' stroke="#3a3f48" stroke-width="8"'), end='')
 elif what == 'small':  # for 32 pixels and less: fewer faces, and larger
     print(svg(FRONT, 8, 64, 200, 304, 0, ''), end='')
+elif what == 'ico':  # from pictures with the sizes as their names
+    files = sorted((int(pathlib.Path(f).stem), pathlib.Path(f).read_bytes()) for f in sys.argv[2:])
+    head, at = struct.pack('<3H', 0, 1, len(files)), 6 + 16 * len(files)
+    for size, data in files:
+        head += struct.pack('<4B2H2I', size % 256, size % 256, 0, 0, 1, 32, len(data), at)
+        at += len(data)
+    sys.stdout.buffer.write(head + b''.join(data for _, data in files))
 else:
     print(banner(), end='')

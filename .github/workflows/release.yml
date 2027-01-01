@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
   # Only tries the packages, without a draft.
   pull_request:
-    paths: [.github/workflows/release.yml, scripts/bundle-macos.sh, scripts/licenses.py]
+    paths: [.github/workflows/release.yml, scripts/bundle-macos.sh, scripts/licenses.py, crates/shaku/build.rs, crates/shaku/icon/**]
 
 permissions:
   contents: read
@@ -114,6 +114,8 @@ jobs:
           [ "$version" = "shaku ${{ needs.version.outputs.version }}" ] || stop "Says it is $version"
           Shaku/shaku.exe run examples/motor-starter.txt -o "$RUNNER_TEMP/try.pdf"
           [ -s "$RUNNER_TEMP/try.pdf" ] || stop "Wrote no PDF"
+          # The smallest picture, which is nowhere else in the program.
+          python3 -c "from pathlib import Path as P; i = P('crates/shaku/icon/Shaku.ico').read_bytes()[134:634]; exit(i not in P('Shaku/shaku.exe').read_bytes())" || stop "Has no icon"
           if grep -qai 'vcruntime[0-9_]*\.dll' Shaku/shaku.exe; then stop "Needs the DLL of Visual C++"; fi
       - run: 7z a -tzip "shaku-${{ needs.version.outputs.version }}-windows-x64.zip" Shaku
       - run: wc -c Shaku/shaku.exe shaku-*.zip
