@@ -252,6 +252,7 @@ fn help_is_short() {
     assert!(t.ok("help", json!({"topic": "fillet"})).starts_with("FILLET [R radius]"));
     assert!(t.ok("help", json!({"topic": "valve, nonsense"})).contains("Nothing about"));
     assert!(t.ok("help", json!({"topic": "symbols, PARTS"})).contains("PB_A") );
+    assert!(t.ok("help", json!({"topic": "cursor"})).contains("^ahead,left"));
     let n = t.ok("help", json!({})).len();
     assert!(n < 4000, "{n}");
     assert!(t.ok("help", json!({"topic": "symbols"})).len() < 4600);
@@ -259,7 +260,7 @@ fn help_is_short() {
     assert!(one.contains("PI_…: VALVE") && one.lines().count() == 1, "{one}");
     // Every client carries this along all the time.
     let n = t.send("tools/list", json!({})).to_string().len();
-    assert!(n < 8000, "{n}");
+    assert!(n < 7200, "{n}");
 }
 
 #[test]

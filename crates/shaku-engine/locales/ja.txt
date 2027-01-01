@@ -757,7 +757,6 @@ Write loops as FOR i IN 0..9: or FOR x,name IN 0,A 500,B: with a command after t
 This loop has no END. A single command goes behind a colon: FOR i IN 0..9: CIRCLE … = この繰り返しに END がありません。コマンド1つなら、コロンの後に書きます: FOR i IN 0..9: CIRCLE …
 Too many loops inside each other = 繰り返しの入れ子が深すぎます
 There is no loop to end here = ここで終わる繰り返しはありません
-Put blanks between the values: {} = 値の間は空白で区切ってください: {}
 {} should be {} values with commas between them and no blanks = {}は、空白なしのコンマ区切りで{}個の値にしてください
 Line {} with {}: {}: {} = {}行目（{}）: {}: {}
 Specify included angle = 中心角を指定
