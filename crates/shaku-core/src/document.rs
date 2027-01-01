@@ -97,6 +97,24 @@ pub struct Settings {
     /// Line weight in mm for each colour, for what has no weight of its own.
     #[serde(default)]
     pub pens: BTreeMap<u8, f64>,
+    /// Only of a drawing that came from a JWW file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jw: Option<Arc<JwLook>>,
+}
+
+/// How Jw_cad draws the lines and points of a file. Shaku has its own way and only gives this back.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct JwLook {
+    /// Line types 2–9: bits, dots, pitch, pitch on paper.
+    pub lines: [[u32; 4]; 8],
+    /// The five that look drawn by hand: bits, swing and pitch, swing and pitch on paper.
+    pub rough: [[u32; 5]; 5],
+    /// The double length ones, 16–19, like `lines`.
+    pub long: [[u32; 4]; 4],
+    /// 1 where points are discs of the radii below: on the screen, on paper.
+    pub discs: [u32; 2],
+    /// For each pen, in mm.
+    pub radii: [f64; 10],
 }
 
 impl Default for Settings {
@@ -109,6 +127,7 @@ impl Default for Settings {
             dim: DimStyle::default(),
             groups: vec![],
             pens: BTreeMap::new(),
+            jw: None,
         }
     }
 }
