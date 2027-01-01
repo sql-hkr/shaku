@@ -13,8 +13,8 @@ pub fn ways(software: bool) -> Vec<(wgpu::Backends, u16)> {
     split(chosen.unwrap_or(wgpu::Backends::PRIMARY | wgpu::Backends::GL))
 }
 
-/// OpenGL comes last and without anti-aliasing: together with the depth buffer of egui the window would stay black,
-/// as wgpu-hal 30.0.2 creates a depth texture of several samples that OpenGL refuses.
+/// OpenGL comes last and with one sample: with several and the depth buffer of egui the window would stay black, as
+/// wgpu-hal 30.0.2 creates a depth texture that OpenGL refuses. `gpu::Aside` keeps the drawing smooth.
 fn split(all: wgpu::Backends) -> Vec<(wgpu::Backends, u16)> {
     let (gl, others) = (all & wgpu::Backends::GL, all - wgpu::Backends::GL);
     let mut v = vec![];

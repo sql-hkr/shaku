@@ -385,7 +385,8 @@ Windows takes the icon of a program from inside the `.exe`. `build.rs` writes `S
 Without graphics there is no window to say so, and a release build on Windows has no console either. The reason then goes into a message of the system
 and into `start-error.txt` next to the settings. wgpu already takes a device that draws with the processor if it finds no other. If a graphics card is there but
 fails, the message offers that device (`--software`), which Windows always has and Ubuntu with Mesa; macOS has none.
-OpenGL is tried only when Vulkan or DirectX fail, and without anti-aliasing: with it and the depth buffer the window stays black (`start::split`).
+OpenGL is tried only when Vulkan or DirectX fail, and its window has one sample: with several and the depth buffer it stays black (`start::split`).
+The drawing then goes through a picture of its own with four samples (`gpu::Aside`), as thin parts of text would be missing.
 `WGPU_BACKEND=none` makes the start fail on purpose, `WGPU_BACKEND=metal,gl` leaves OpenGL alone on Ubuntu and Windows. With `--shot` there is no message, as nobody is there to close it.
 
 ### Themes
