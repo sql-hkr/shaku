@@ -303,6 +303,8 @@ People mostly use the window to look at what an AI has drawn, so the drawing get
 - Buttons and messages open over the drawing instead of beside it. The drawing would otherwise jump each time.
 - Nothing is reachable on one screen only. What the panels show all the time is in the status bar: the current layer, the selected object with its length, the number of problems.
 - Enter and space run the command that is marked in the list, unless what was typed is itself a name (`ui::meant`). `L` therefore stays the line.
+- A frame takes one input of the command line, and what was typed after it waits for the next (`ui::one_input`). Keys can come faster than a slow computer draws,
+  and whether a space ends an input or belongs to a text depends on the prompt that the word before it leads to.
 
 The top row is the same on both kinds of screen, so that nothing has to be looked for again: headings, what is needed at any time, the drawings (with all panels they have a row of their own), and at the right end what is shown around the drawing.
 

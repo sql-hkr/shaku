@@ -99,6 +99,8 @@ pub struct State {
     pub picked: Rc<Picked>,
     /// Line of the list of commands that Enter takes, once the arrow keys were used.
     chosen: Option<usize>,
+    /// What was typed after the end of an input, for the next frame.
+    later: Vec<egui::Event>,
     /// Width of each group of the ribbon by language, tab, title and whether it is small.
     widths: HashMap<(&'static str, usize, &'static str, bool), f32>,
 }
@@ -122,6 +124,7 @@ impl Default for State {
             connect: Default::default(),
             picked: Default::default(),
             chosen: None,
+            later: vec![],
             widths: HashMap::new(),
         }
     }
@@ -1685,10 +1688,37 @@ fn messages(app: &mut App, ui: &mut Ui, from: usize) {
     });
 }
 
+/// The space bar ends an input, and so does that of Japanese input.
+fn blank(c: char) -> bool {
+    c == ' ' || c == '　'
+}
+
+/// Leaves one input for this frame. Keys can come faster than the window draws, and the next word
+/// has to meet the prompt that this one leads to.
+pub fn one_input(app: &mut App, ctx: &egui::Context, events: &mut Vec<egui::Event>) {
+    use egui::{Event, ImeEvent};
+    let later = &mut app.ui.later;
+    events.splice(..0, later.drain(..));
+    if ctx.memory(|m| m.focused()) != Some(command_id()) {
+        return;
+    }
+    let end = events.iter().position(|e| match e {
+        Event::Text(s) | Event::Paste(s) | Event::Ime(ImeEvent::Commit(s)) => s.ends_with(blank),
+        Event::Key { key, pressed, .. } => *key == Key::Enter && *pressed,
+        _ => false,
+    });
+    if let Some(i) = end.filter(|i| i + 1 < events.len()) {
+        *later = events.split_off(i + 1);
+    }
+}
+
 fn prompt(app: &mut App, ui: &mut Ui) {
     let t = app.theme.clone();
     let ask = app.tab().s.ask().cloned();
     let mut send: Option<String> = None;
+    if !app.ui.later.is_empty() {
+        ui.ctx().request_repaint();
+    }
     let edge = Frame::new().fill(t.field.0).stroke(Stroke::new(1.0, t.border.0)).corner_radius(RADIUS).inner_margin(Margin::symmetric(8, 4));
     edge.show(ui, |ui| {
         ui.horizontal(|ui| {
@@ -1774,7 +1804,6 @@ fn edit(app: &mut App, ui: &mut Ui, t: &Theme, text: bool) -> Option<String> {
         return Some(meant(typed, app.ui.chosen.take(), idle, &app.config.used));
     }
     // The space bar ends an input too, except inside of texts.
-    let blank = |c: char| c == ' ' || c == '　';
     if r.changed() && !text && app.input.ends_with(blank) && !app.input.contains('"') {
         let typed = std::mem::take(&mut app.input).trim_end_matches(blank).to_string();
         return Some(meant(typed, None, idle, &app.config.used));
@@ -2150,6 +2179,62 @@ mod tests {
         assert_eq!(meant("lay".into(), None, true, &["LAYISO".into()]), "LAYISO");
         // An answer to a command is no name.
         assert_eq!(meant("offs".into(), None, false, &[]), "offs");
+    }
+
+    /// What the drawing and the messages are after these events, so many in a frame.
+    fn typed(events: &[egui::Event], at_once: usize) -> (Vec<String>, Vec<String>, String) {
+        use eframe::App as _;
+        let ctx = egui::Context::default();
+        let mut shot = crate::app::Shot::default();
+        shot.file = Some("unused.png".into());
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), 1, &[], Some("en".into()), shot, None);
+        let mut frame = |events: &[egui::Event]| {
+            let mut raw = egui::RawInput { events: events.to_vec(), focused: true, ..Default::default() };
+            app.raw_input_hook(&ctx, &mut raw);
+            ctx.run_ui(raw, |ui| app.ui(ui, &mut eframe::Frame::_new_kittest())).textures_delta.clear();
+        };
+        // The command line has the keyboard after the first.
+        frame(&[]);
+        events.chunks(at_once).for_each(&mut frame);
+        // What is still waiting.
+        (0..12).for_each(|_| frame(&[]));
+        let log = app.tab().s.log.iter().map(|l| format!("{l:?}")).collect();
+        let all = app.tab().s.doc.iter().map(|(_, e)| format!("{:?}", e.kind)).collect();
+        (all, log, app.input.clone())
+    }
+
+    /// The events of these keys, as the system sends them.
+    fn keys(s: &str) -> Vec<egui::Event> {
+        let press = |key, pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+        s.chars().flat_map(|c| match c {
+            '\n' => vec![press(Key::Enter, true), press(Key::Enter, false)],
+            ' ' => vec![press(Key::Space, true), egui::Event::Text(" ".into()), press(Key::Space, false)],
+            c => vec![egui::Event::Text(c.into())],
+        }).collect()
+    }
+
+    #[test]
+    fn fast_typing_is_as_good_as_slow() {
+        for (s, objects) in [("LINE 0,0 1000,1000 ", 1), ("l\n0,0\n5,0\n5,5\n\n", 2), ("C .5,0 2 ", 1), ("LINE 0,0　7,0　", 1), ("TEXT 0,0 5 0 Pump  room 2\n", 1)] {
+            let slow = typed(&keys(s), 1);
+            assert_eq!(slow.0.len(), objects, "{s:?} {slow:#?}");
+            assert!(!slow.1.iter().any(|l| l.starts_with("Error")), "{s:?} {slow:#?}");
+            for n in [2, 7, 1000] {
+                assert_eq!(typed(&keys(s), n), slow, "{s:?} by {n}");
+            }
+        }
+    }
+
+    #[test]
+    fn spaces_inside_of_texts_stay() {
+        let text = typed(&keys("TEXT 0,0 5 0 Pump  room 2\n"), 1000);
+        assert!(text.0[0].contains("\"Pump  room 2\""), "{text:#?}");
+        // In quotes nothing ends before Enter, and a line that was pasted is one input.
+        assert_eq!(typed(&keys("LAYER \"a b "), 1000).2, "\"a b ");
+        let mut line = vec![egui::Event::Paste("LINE 0,0 9,0".into())];
+        assert_eq!(typed(&line, 1000).2, "LINE 0,0 9,0");
+        line.extend(keys("\n\n"));
+        assert_eq!(typed(&line, 1000).0.len(), 1);
     }
 
     #[test]
