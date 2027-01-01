@@ -54,7 +54,7 @@ scripts/bundle-macos.sh
 
 JWC (Jw_cad for DOS) and DWG of AutoCAD 2007 to 2009 are not supported. Convert JWC to JWW with Jw_cad, and DWG to DXF or a newer DWG.
 Objects that cannot be read are reported by kind and number.
-Before saving a JWW file, Shaku asks about characters the format has no code for, such as `é` or emoji.
+JWW files are written for Jw_cad 6 and later. If a text has characters such as `é` or emoji, they are written the way Jw_cad 10 does, and Shaku says so.
 
 ## Autosave
 

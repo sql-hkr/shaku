@@ -81,7 +81,7 @@ Dependencies go one way only, from top to bottom.
 | Format | Read | Write | Notes |
 |---|:-:|:-:|---|
 | `.shaku` | ✓ | ✓ | Shaku's own format (JSON). Nothing is lost |
-| `.jww` | ✓ | ✓ | Reads Ver. 3 to 7 and later, writes the format of Ver. 6.00 |
+| `.jww` | ✓ | ✓ | Reads Ver. 3 to 7 and later, writes the format of Ver. 6.00, or 7.00 for pictures and Unicode |
 | `.dxf` | ✓ | ✓ | Reads ASCII and binary, from R12. Writes 2007 (UTF-8) and R12 (Shift_JIS) |
 | `.dwg` | ✓ | – | AutoCAD 2000 to 2006 and 2010 onwards, not 2007 to 2009 |
 | `.svg` `.pdf` `.png` | – | ✓ | For printing and sharing. Text becomes outlines |
@@ -106,8 +106,9 @@ Dependencies go one way only, from top to bottom.
 - Jw_cad 10 saves settings such as `Printer_PaperSize = 0` as texts 1 m below the middle of the sheet. They are not read: they would make the
   extents huge, and Jw_cad puts them in again.
 
-- Text is Shift_JIS. Characters without a code turn into `〓`, so the window asks before writing, and the CLI and MCP
-  add a warning to the result. DXF R12 writes them as `\U+XXXX` (in UTF-16 units), so nothing is lost there.
+- Dimensions are written as lines and texts. Their dots become real points, as in Jw_cad's own dimensions: as areas they would be piles of strips.
+- Text is Shift_JIS in Ver. 6.00. If it has no code for a character, all strings are written in UTF-16 in Ver. 7.00, as Jw_cad 10 does, and `files::changes`
+  says so. Older versions read Ver. 6.00, so it stays the normal case. DXF R12 writes such characters as `\U+XXXX` (in UTF-16 units).
 
 ### Layouts in files
 

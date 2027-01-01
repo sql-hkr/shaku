@@ -128,10 +128,6 @@ fn write(doc: &shaku_core::Document, out: &str, r12: bool, look: Look) -> Res {
     for (_, m) in files::changes(doc, p, r12) {
         eprintln!("{out}: {m}");
     }
-    let lost = files::lost(doc, p);
-    if !lost.is_empty() {
-        eprintln!("{out}: written as 〓, because JWW has no code for them: {}", files::spaced(&lost));
-    }
     Ok(())
 }
 

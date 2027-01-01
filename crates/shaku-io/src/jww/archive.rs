@@ -103,15 +103,17 @@ impl<'a> Reader<'a> {
 #[derive(Default)]
 pub struct Writer {
     pub out: Vec<u8>,
-    /// Characters that became `〓`, each once.
-    pub lost: String,
+    /// UTF-16 as Jw_cad 10 writes it, instead of Shift_JIS.
+    pub wide: bool,
+    /// Characters outside Shift_JIS, each once.
+    pub beyond: String,
     classes: HashMap<&'static str, u32>,
     next: u32,
 }
 
 impl Writer {
-    pub fn new() -> Self {
-        Writer { next: 1, ..Default::default() }
+    pub fn new(wide: bool) -> Self {
+        Writer { next: 1, wide, ..Default::default() }
     }
     pub fn u8(&mut self, v: u8) {
         self.out.push(v);
@@ -131,22 +133,27 @@ impl Writer {
     pub fn f64s(&mut self, v: &[f64]) {
         v.iter().for_each(|x| self.f64(*x));
     }
-    /// Shift_JIS; characters outside it become `〓`, the printers' placeholder.
+    /// Characters without a code become `〓` in Shift_JIS, the printers' placeholder.
     pub fn string(&mut self, s: &str) {
-        let mut b = vec![];
+        let (mut b, mut n) = (vec![], 0);
         for c in s.chars() {
             let mut buf = [0; 4];
             let (e, _, bad) = SHIFT_JIS.encode(c.encode_utf8(&mut buf));
-            if !bad {
-                b.extend(e.iter());
-                continue;
+            if bad && !self.beyond.contains(c) {
+                self.beyond.push(c);
             }
-            b.extend([0x81, 0xAC]);
-            if !self.lost.contains(c) {
-                self.lost.push(c);
+            if self.wide {
+                b.extend(c.encode_utf16(&mut [0; 2]).iter().flat_map(|u| u.to_le_bytes()));
+                n += c.len_utf16();
+            } else {
+                b.extend(if bad { &[0x81, 0xAC] } else { &*e });
+                n = b.len();
             }
         }
-        match b.len() {
+        if self.wide {
+            self.out.extend([0xFF, 0xFE, 0xFF]);
+        }
+        match n {
             n if n < 0xFF => self.u8(n as u8),
             n if n < 0xFFFE => {
                 self.u8(0xFF);
@@ -194,11 +201,10 @@ mod tests {
 
     #[test]
     fn strings_and_tags() {
-        let mut w = Writer::new();
+        let mut w = Writer::new(false);
         let long = "あ".repeat(200);
         w.string("寸法");
         w.string(&long);
-        w.string("a😀b");
         for i in 0..40_000 {
             w.object("CDataSen", 600);
             if i == 39_998 {
@@ -209,7 +215,6 @@ mod tests {
         let mut r = Reader::new(&w.out);
         assert_eq!(r.string().unwrap(), "寸法");
         assert_eq!(r.string().unwrap(), long);
-        assert_eq!(r.string().unwrap(), "a〓b");
         for _ in 0..39_999 {
             assert_eq!(r.object().unwrap(), "CDataSen");
         }
@@ -217,5 +222,23 @@ mod tests {
         assert_eq!(r.object().unwrap(), "CDataSen");
         assert_eq!(r.object().unwrap(), "CDataEnko");
         assert!(r.u8().is_err());
+    }
+
+    #[test]
+    fn wide_strings() {
+        let mut w = Writer::new(true);
+        // As Jw_cad 10.04 writes an empty string and a layer name.
+        w.string("");
+        w.string("改修");
+        assert_eq!(w.out, [0xFF, 0xFE, 0xFF, 0, 0xFF, 0xFE, 0xFF, 2, 0x39, 0x65, 0xEE, 0x4F]);
+        // The length counts units, of which an emoji has two.
+        let all = ["é😀".to_string(), "あ".repeat(254), "あ".repeat(255), "😀".repeat(40_000)];
+        all.iter().for_each(|s| w.string(s));
+        assert_eq!(w.out[12..16], [0xFF, 0xFE, 0xFF, 3]);
+        let mut r = Reader::new(&w.out[12..]);
+        for s in all {
+            assert_eq!(r.string().unwrap(), s);
+        }
+        assert_eq!(w.beyond, "é😀");
     }
 }

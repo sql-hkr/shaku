@@ -105,7 +105,7 @@ pub fn save_bytes(doc: &Document, format: Format) -> Result<Vec<u8>, Error> {
     let _p = prof::span("write");
     match format {
         Format::Shaku => native::write(doc),
-        Format::Jww => Ok(jww::write(plainer(doc).as_ref().unwrap_or(doc))?.0),
+        Format::Jww => Ok(jww::write(plainer(doc).as_ref().unwrap_or(doc)).0),
         Format::Dxf => Ok(dxf::write(doc)),
         Format::DxfR12 => Ok(dxf::write_r12(plainer(doc).as_ref().unwrap_or(doc))),
     }
@@ -180,11 +180,11 @@ pub fn write_file(path: &Path, data: &[u8]) -> Result<(), Error> {
     Ok(done?)
 }
 
-/// Characters in texts and names that the format has no code for, each once.
-/// They would be replaced by `〓`.
-pub fn lost_characters(doc: &Document, format: Format) -> String {
+/// Characters in texts and names, each once, that older programs reading the format do not know:
+/// for them JWW is written in the Unicode of Jw_cad 10.
+pub fn new_characters(doc: &Document, format: Format) -> String {
     match format {
-        Format::Jww => jww::write(doc).map(|w| w.1).unwrap_or_default(),
+        Format::Jww => jww::write(doc).1,
         _ => String::new(),
     }
 }
