@@ -66,6 +66,11 @@ pub fn refresh(doc: &mut Document, drawing: &Path, root: Option<&Path>) -> Vec<S
     lost
 }
 
+/// When a file was written, to see whether somebody else has done it since.
+pub fn stamp(p: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
 /// Where the source of a block may be: as written, or next to the drawing it is used in.
 fn places(source: &str, drawing: &Path) -> Vec<PathBuf> {
     let beside = drawing.parent().map(|d| d.join(base_name(source)));

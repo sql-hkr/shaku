@@ -2,16 +2,19 @@
 //!
 //! Each server has a folder with a lock in it, and puts its drawing there after every change. A
 //! window looks into the folders whose lock is held. The other way, it leaves the ids of the
-//! selected objects, so that people can point at things.
+//! selected objects, so that people can point at things, and asks for changes to be taken back:
+//! only the server writes its drawing.
 use crate::recovery::private_dir;
 use serde::{Deserialize, Serialize};
-use shaku_core::{Document, Id};
+use shaku_core::compare::by_number;
+use shaku_core::{Document, Entity, Id, Space};
 use shaku_engine::Cursor;
 use shaku_io::Format;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
@@ -20,6 +23,7 @@ const LOCK: &str = "lock";
 const WINDOW: &str = "window";
 const DRAWING: &str = "drawing.shaku";
 const SELECTED: &str = "selected.json";
+const ASK: &str = "ask-";
 
 /// Next to the settings of the window.
 pub fn folder() -> Option<PathBuf> {
@@ -33,16 +37,41 @@ pub struct News {
     pub path: Option<PathBuf>,
     /// The file holds just this.
     pub saved: bool,
-    /// Ids of the objects in their order: files do not keep them.
+    /// Numbers of the objects in their order: files do not keep them.
     pub ids: Vec<Id>,
-    /// The new and changed ones.
-    pub changed: Vec<Id>,
+    /// The changed ones, as they were after the step `from`. Now it is after the step `step`.
+    pub was: Vec<Was>,
+    pub from: u64,
+    pub step: u64,
+    /// The step at which this drawing was opened: what came before belongs to another one.
+    pub opened: u64,
     /// Where the AI is at work.
     pub cursor: Option<Cursor>,
     /// The commands that led to it.
     pub said: String,
     /// Name of the AI program; empty if it told none.
     pub who: String,
+}
+
+/// An object before a change; `None` if it is new.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Was {
+    pub id: Id,
+    pub space: Space,
+    pub before: Option<Arc<Entity>>,
+}
+
+/// What differs between two states of one drawing.
+pub fn was(old: &Document, new: &Document) -> Vec<Was> {
+    by_number(old, new).iter().filter_map(|c| Some(Was { id: c.new.or(c.old)?, space: c.space, before: c.old.and_then(|i| old.lookup(i)).map(|x| x.1.clone()) })).collect()
+}
+
+/// These objects, which are as they were after the step `from`, shall be as they were after `to`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ask {
+    pub ids: Vec<Id>,
+    pub from: u64,
+    pub to: u64,
 }
 
 fn locked(p: &Path) -> bool {
@@ -91,7 +120,12 @@ impl Feed {
                 for (doc, mut news) in next.into_iter().chain(todo.try_iter()) {
                     if let Some((_, old)) = last.take() {
                         news.said = [old.said, news.said].join("\n");
-                        news.changed.extend(old.changed);
+                        if old.opened == news.opened {
+                            let known: HashSet<Id> = old.was.iter().map(|w| w.id).collect();
+                            news.was.retain(|w| !known.contains(&w.id));
+                            news.was.extend(old.was);
+                            news.from = old.from;
+                        }
                     }
                     last = Some((doc, news));
                 }
@@ -116,6 +150,25 @@ impl Feed {
             let ids = doc.all_ids();
             let _ = s.send((Box::new(doc.snapshot()), News { ids, ..news }));
         }
+    }
+
+    /// Is there a window that may ask for something?
+    pub fn watched(&self) -> bool {
+        self.dir.parent().is_some_and(watched)
+    }
+
+    /// What windows have asked for since the last time, in order.
+    pub fn asked(&self) -> Vec<Ask> {
+        let all = fs::read_dir(&self.dir).into_iter().flatten().flatten().map(|e| e.path());
+        let mut all: Vec<PathBuf> = all.filter(|p| p.extension().is_some_and(|e| e == "json") && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(ASK))).collect();
+        all.sort();
+        let read = |p: PathBuf| {
+            let b = fs::read(&p).ok();
+            // One that stays would be done again and again.
+            fs::remove_file(&p).ok()?;
+            serde_json::from_slice(&b?).ok()
+        };
+        all.into_iter().filter_map(read).collect()
     }
 
     /// What is selected in the window.
@@ -156,7 +209,7 @@ fn read(p: &Path) -> Option<(Document, News)> {
     let news = serde_json::from_slice::<Head>(&b).ok()?.live;
     let (mut doc, _) = shaku_io::load_bytes(&b, Some(Format::Shaku)).ok()?;
     shaku_symbols::restore(&mut doc);
-    Some((doc, news))
+    doc.renumber(&news.ids).then_some((doc, news))
 }
 
 pub enum Change {
@@ -222,5 +275,13 @@ impl Watcher {
 pub fn select(dir: &Path, ids: &[Id]) {
     if let Ok(b) = serde_json::to_vec(ids) {
         let _ = shaku_io::write_file(&dir.join(SELECTED), &b);
+    }
+}
+
+/// Asks a server to take changes back.
+pub fn ask(dir: &Path, a: &Ask) {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    if let Ok(b) = serde_json::to_vec(a) {
+        let _ = shaku_io::write_file(&dir.join(format!("{ASK}{now}.json")), &b);
     }
 }

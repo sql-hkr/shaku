@@ -22,7 +22,7 @@ pub mod walls;
 
 pub use curve::Curve;
 pub use dimension::{Arrow, DimKind, DimStyle, Dimension};
-pub use document::{AttDef, Block, Document, Id, Layer, LayerId, Settings, Stack, Tables};
+pub use document::{AttDef, Block, Document, Id, Layer, LayerId, Settings, Stack, Swap, Tables};
 pub use entity::{
     Entity, HAlign, Hatch, HatchFill, Insert, Kind, PVertex, Polyline, Props, Spline, Text, TextFont, VAlign,
 };

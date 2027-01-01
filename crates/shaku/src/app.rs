@@ -5,7 +5,7 @@ use crate::live::{Follow, Live};
 use crate::menu;
 use crate::panels::Finder;
 use crate::compare::Against;
-use crate::places::{Checker, Places, Source};
+use crate::places::{Checker, Places, Shown, Source};
 use crate::theme::{Choice, Theme};
 use crate::ui::{self, Dialog, Panels};
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use shaku_core::snap::SnapModes;
 use shaku_core::*;
 use shaku_engine::{Line, Request, Session, find, i18n, input, m};
+use shaku_host::files::stamp;
 use shaku_host::recovery::{Found, Meta, Recovery};
 use shaku_host::{files, updates};
 use shaku_host::versions::{self, Version, Versions};
@@ -111,7 +112,7 @@ pub struct Tab {
     /// The file is an R12 DXF and stays one.
     pub r12: bool,
     saved: u64,
-    stamp: Option<SystemTime>,
+    pub stamp: Option<SystemTime>,
     /// Number in the name of a drawing without a file.
     number: usize,
     /// A file the user agreed to replace.
@@ -125,12 +126,14 @@ pub struct Tab {
     pub places: Places,
     /// Another file it is compared with.
     pub against: Option<Against>,
+    /// The change by an AI that is looked at.
+    pub shown: Option<Shown>,
 }
 
 impl Tab {
     pub fn new(doc: Document, number: usize) -> Tab {
         let s = Session::new(doc);
-        Tab { saved: s.doc.revision(), s, canvas: Canvas::default(), path: None, r12: false, stamp: None, number, agreed: None, key: 0, copied: None, live: None, places: Places::default(), against: None }
+        Tab { saved: s.doc.revision(), s, canvas: Canvas::default(), path: None, r12: false, stamp: None, number, agreed: None, key: 0, copied: None, live: None, places: Places::default(), against: None, shown: None }
     }
     pub fn dirty(&self) -> bool {
         self.s.doc.revision() != self.saved
@@ -165,6 +168,8 @@ pub struct Shot {
     /// `--film`: pictures of the window into this folder while an AI draws, until it is done.
     pub film: Option<PathBuf>,
     filmed: Option<Instant>,
+    /// The frame that got the last key: a film has several for each picture.
+    handed: u32,
     /// `--keys`: what a hand does before the picture, a step in every other frame.
     pub keys: Vec<String>,
     pub frames: u32,
@@ -178,7 +183,10 @@ impl Shot {
     }
 
     /// `400,300` moves the mouse there, `click` and `rclick` press its buttons, `Shift+Space` a key, and `'text` types.
-    fn hand(&self, raw: &mut egui::RawInput) {
+    fn hand(&mut self, raw: &mut egui::RawInput) {
+        if std::mem::replace(&mut self.handed, self.frames) == self.frames {
+            return;
+        }
         let Some((step, false)) = self.frames.checked_sub(4).map(|n| (n as usize / 2, n % 2 == 1)) else { return };
         let Some(word) = self.keys.get(step) else { return };
         let at = |w: &str| w.split_once(',').and_then(|(x, y)| Some(egui::pos2(x.parse().ok()?, y.parse().ok()?)));
@@ -242,10 +250,6 @@ pub fn title(path: Option<&Path>, number: usize) -> String {
 /// Extensions of drawings, for file dialogs that tell large letters from small ones.
 fn readable() -> Vec<&'static str> {
     files::READABLE.into_iter().chain(["JWW", "DXF", "DWG"]).collect()
-}
-
-fn stamp(p: &Path) -> Option<SystemTime> {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
 fn now() -> u64 {
@@ -588,7 +592,9 @@ impl App {
     /// Returns whether the drawing is safe on disk.
     pub fn save(&mut self) -> bool {
         // DWG can only be read, so its drawing goes to a file of another kind.
-        match self.tab().path.clone().filter(|p| Format::from_path(p).is_some()) {
+        let t = self.tab();
+        let path = t.path.clone().or_else(|| t.live.as_ref()?.path.clone());
+        match path.filter(|p| Format::from_path(p).is_some()) {
             Some(p) => {
                 let r12 = self.tab().r12;
                 // Somebody else may have written the file in the meantime.
@@ -633,6 +639,7 @@ impl App {
             if loud { t.s.error(m) } else { t.s.info(m) }
         }
         (t.path, t.r12, t.saved, t.stamp) = (Some(p.into()), r12, t.s.doc.revision(), stamp(p));
+        t.live.iter_mut().for_each(|f| f.saved = true);
         self.config.recent.retain(|x| x != p);
         self.config.recent.insert(0, p.into());
         true
@@ -732,7 +739,8 @@ impl App {
         }
         self.checked = Instant::now();
         for t in &mut self.tabs {
-            let Some(p) = &t.path else { continue };
+            // What an AI draws comes from its server.
+            let Some(p) = t.path.as_ref().filter(|_| t.live.is_none()) else { continue };
             let now = stamp(p);
             // Busy or edited drawings are left alone; saving asks then.
             if now.is_none() || now == t.stamp || t.dirty() || t.s.command().is_some() {
@@ -769,6 +777,7 @@ impl App {
                 self.tab().places.of = Source::Problems;
                 return self.ui.places = true;
             }
+            "UNDO" => return self.undo(),
             _ => {}
         }
         // The command asks for the name of a file, for scripts. Here people choose it.
@@ -800,7 +809,7 @@ impl App {
     pub fn enter(&mut self, text: &str) {
         self.ui.tools = false;
         let typed = input::normalize(text);
-        let panel = find(&typed).filter(|c| matches!(c.name, "FIND" | "QSELECT" | "CHECK"));
+        let panel = find(&typed).filter(|c| matches!(c.name, "FIND" | "QSELECT" | "CHECK" | "UNDO"));
         let idle = self.tab().s.command().is_none();
         // What Japanese input makes of the keys counts too.
         match (&*typed, panel) {
@@ -859,6 +868,7 @@ impl App {
                 }
                 Request::History => self.show_versions(),
                 Request::Compare(p) => self.compare(&dir.join(p)),
+                Request::TakeBack => self.take_back(),
                 Request::Profile => self.toggle_profiler(),
                 Request::Clean(on) => self.config.panels.clean(on),
                 Request::Properties => self.config.panels.side ^= true,
@@ -960,7 +970,7 @@ impl App {
         }
         if press(cmd, Key::Z) {
             // While a command runs this takes back its last step.
-            self.tab().s.step_back();
+            self.undo();
         }
         if press(cmd, Key::A) {
             let s = &mut self.tab().s;
@@ -1161,6 +1171,11 @@ impl App {
         let t = &mut self.tabs[self.now];
         // Put back below, as the drawing changes while this is only read.
         let against = t.against.take();
+        let looked = t.places.change().filter(|_| self.ui.places);
+        if looked.is_none_or(|c| t.shown.as_ref().is_none_or(|s| !s.is(c, &t.s.doc))) {
+            t.shown = looked.map(|c| Shown::new(c, &t.s.doc));
+        }
+        let shown = t.shown.take();
         let mark = t.places.mark().cloned();
         let color = if t.places.of == Source::Problems { self.theme.error.0 } else { self.theme.accent.0 };
         let set = Setup {
@@ -1170,12 +1185,12 @@ impl App {
             wheel_pans: self.config.wheel_pans,
             gpu: self.gpu,
             mark: mark.as_ref().map(|m| (m, color)),
-            against: against.as_ref().filter(|_| self.ui.places && t.places.of == Source::Differences),
+            against: against.as_ref().filter(|_| self.ui.places && t.places.of == Source::Differences).or(shown.as_ref().and_then(|s| s.with.as_ref())),
         };
         let t = &mut self.tabs[self.now];
         let idle = t.s.command().is_none();
         let resp = t.canvas.show(ui, &mut t.s, &set);
-        t.against = against;
+        (t.against, t.shown) = (against, shown);
         // The menu is about what lies there, if nothing else is selected.
         if idle && resp.secondary_clicked() && t.s.selection.is_empty()
             && let Some(id) = t.canvas.cursor.and_then(|w| t.s.under(w))

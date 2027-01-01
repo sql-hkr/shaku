@@ -162,6 +162,7 @@ After every change the drawing is checked in the background, and the status bar 
 What `FIND` has found and what an AI has changed are shown in the same list. `]` goes to the next place and `[` to the one before; each is zoomed to and marked.
 
 - Checked are pins that are not connected, contacts without a coil, dimensions whose text differs from what they measure or that do not add up, lines drawn twice, line ends that just miss, overlapping text, text too small to read, anything beyond the sheet, and more.
+- "Take back" undoes one change of an AI and leaves the others, and "Bring back" returns it. While you look at a change, what was there before is shown with it. The AI is told.
 - Problems a file already had when it was opened are shown in a quieter color. Those that came later are counted as in `(+1)`.
 - If the check of a large drawing takes more than a second, it runs by itself only while the list is open.
 

@@ -19,6 +19,16 @@ smaller change and the fewer words. The design and its reasons are in `docs/DESI
 - **Never lose a drawing.** Broken files give an error, not a panic. What cannot be read or written is counted and shown, not dropped in silence.
 - **Keep replies to AI short.** What MCP sends costs every user tokens, so tests limit its size. Shorten something before raising a limit.
 - Comments, `README.md` and `docs/DESIGN.md` are in English. Comments and `docs/DESIGN.md` say why, not what.
+- **Files before functions.** What comes first when aims collide, and what is left out on purpose, is in `docs/DESIGN.md`, section 1.
+
+## Issues
+
+- One issue is one pull request that can be started now. Decisions are made before, by the owner.
+- Title: what is true afterwards, in the words of a user. `bug` needs the steps, what happens and what should happen.
+- Sections: Why (who is stuck, and what happens today), What (at most five points), Done when (checks that pass or fail: a command, a file, a number), Not part of this, Notes.
+- Repeat a fault with the current version before reporting or mending it. Dependencies are set as "blocked by", not only written.
+- P0: drawings can be wrong or lost unnoticed. P1: the next few, no more than about five that can be started. P2: after that. P3 and P4: when there is time. `needs owner`: hardware, money or an account.
+- A way to attack the users of Shaku is not written into a public issue: tell the owner.
 
 ## Where things are
 

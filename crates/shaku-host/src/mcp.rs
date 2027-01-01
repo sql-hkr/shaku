@@ -3,7 +3,7 @@
 //! Made for programs that pay for every word they read and every call they make: few tools,
 //! short answers that are true, and one call that draws, checks and shows the result.
 //! One drawing is open at a time. Files are only touched inside the root directory.
-use crate::live::{Feed, News};
+use crate::live::{Ask, Feed, News, Was, was};
 use crate::versions::Versions;
 use crate::{compare, files, say};
 use serde_json::{Value, json};
@@ -11,10 +11,14 @@ use shaku_core::*;
 use shaku_engine::{COMMANDS, Command, Cursor, Failed, Ran, Request, Session, check, cmd, i18n, refs};
 use shaku_render::{Look, Page, png};
 use shaku_symbols::{LIBRARY, Symbol, circuit};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::time::{Duration, SystemTime};
 
+/// Steps that people have asked for in the window.
+const TAKEBACK: &str = "TAKEBACK";
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS: &str = "Shaku is a 2D CAD program: architecture, mechanics, sequence circuits, ladder diagrams, piping. \
@@ -50,11 +54,20 @@ pub struct Server {
     path: Option<PathBuf>,
     /// The file was written here, so nothing of anybody else is in it.
     ours: bool,
+    /// When that file was written, as far as this server knows.
+    stamp: Option<SystemTime>,
     root: PathBuf,
     /// Revision last saved or opened.
     saved: u64,
     /// Objects of the last change.
     changed: Vec<Id>,
+    /// What each step changed, as long as a window may ask for it to be taken back; the last step, and
+    /// the one at which this drawing was opened.
+    log: Vec<(u64, Vec<Was>)>,
+    step: u64,
+    opened: u64,
+    /// The drawing before people took something back that the AI has not been told of.
+    untold: Option<Document>,
     /// Mistakes already told.
     known: Vec<String>,
     feed: Option<Feed>,
@@ -89,7 +102,7 @@ impl Server {
     pub fn new(root: &Path) -> std::io::Result<Server> {
         let session = Session::new(Document::new());
         let saved = session.doc.revision();
-        Ok(Server { session, path: None, ours: false, root: root.canonicalize()?, saved, changed: vec![], known: vec![], feed: None, opener: None, pointed: vec![], who: String::new(), versions: None })
+        Ok(Server { session, path: None, ours: false, stamp: None, root: root.canonicalize()?, saved, changed: vec![], log: vec![], step: 0, opened: 0, untold: None, known: vec![], feed: None, opener: None, pointed: vec![], who: String::new(), versions: None })
     }
 
     /// Let windows show what is drawn.
@@ -103,9 +116,24 @@ impl Server {
         self.opener = Some(Box::new(f));
     }
 
-    pub fn serve(&mut self, input: impl BufRead, mut out: impl Write) -> std::io::Result<()> {
-        for line in input.lines() {
-            let line = line?;
+    pub fn serve(&mut self, input: impl BufRead + Send + 'static, mut out: impl Write) -> std::io::Result<()> {
+        let (to, lines) = channel();
+        std::thread::spawn(move || input.lines().try_for_each(|l| to.send(l)));
+        loop {
+            // People go through the changes when the AI is done, so the window has to be heard between the calls.
+            let wait = self.feed.as_ref().filter(|_| !self.log.is_empty()).map(|f| Duration::from_millis(if f.watched() { 250 } else { 2000 }));
+            let line = match wait {
+                Some(t) => lines.recv_timeout(t),
+                None => lines.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            let line = match line {
+                Ok(l) => l?,
+                Err(RecvTimeoutError::Timeout) => {
+                    self.listen();
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            };
             if line.trim().is_empty() {
                 continue;
             }
@@ -114,7 +142,6 @@ impl Server {
                 out.flush()?;
             }
         }
-        Ok(())
     }
 
     /// One message in, at most one out.
@@ -161,7 +188,11 @@ impl Server {
     }
 
     fn call(&mut self, name: &str, a: &Value) -> Option<Answer> {
+        self.listen();
+        let back = self.taken_back();
         let mut r = match name {
+            // It would bring back what somebody has just taken back.
+            "undo" if back.is_some() => Err("Nothing was undone.".into()),
             "draw" => self.draw(a),
             "look" => self.look(a),
             "list" => self.list(a),
@@ -172,7 +203,7 @@ impl Server {
             "undo" => self.undo(a["redo"] == json!(true)),
             _ => return None,
         };
-        if let Some(s) = self.pointed_at() {
+        for s in [back, self.pointed_at()].into_iter().flatten() {
             match &mut r {
                 Ok(c) => c.extend(text(s)),
                 Err(e) => *e += &format!("\n{s}"),
@@ -187,14 +218,58 @@ impl Server {
     fn set(&mut self, doc: Document, path: Option<PathBuf>) {
         self.session = Session::new(doc);
         self.saved = self.session.doc.revision();
+        self.stamp = path.as_deref().and_then(files::stamp);
         self.path = path;
         self.ours = false;
         self.changed.clear();
         // What a drawing brings along is not news.
         self.known = problems(&self.session.doc);
-        self.publish("");
+        self.log.clear();
+        self.untold = None;
+        self.step += 1;
+        self.opened = self.step;
+        self.publish("", None);
     }
-    fn publish(&mut self, said: &str) {
+
+    /// What windows ask for. Anything that has changed since stays as it is, and the window sees that.
+    pub fn listen(&mut self) {
+        let asked = self.feed.as_ref().map(Feed::asked).unwrap_or_default();
+        let before = self.session.doc.snapshot();
+        for a in asked.iter().filter(|a| a.from.min(a.to) >= self.opened) {
+            if let Some(v) = self.swaps(a).filter(|v| self.session.doc.can_swap(v, false)) {
+                self.session.edit(TAKEBACK, |d| d.swap(&v, false));
+            }
+        }
+        if self.session.doc.revision() != before.revision() {
+            self.publish("", Some(&before));
+            self.untold.get_or_insert(before);
+        }
+    }
+    fn swaps(&self, a: &Ask) -> Option<Vec<Swap>> {
+        // An object was after a step what it was before the next one that changed it.
+        let after = |step: u64| {
+            let mut all: HashMap<Id, &Was> = HashMap::new();
+            self.log.iter().filter(|l| l.0 > step).flat_map(|l| &l.1).for_each(|w| _ = all.entry(w.id).or_insert(w));
+            all
+        };
+        let (from, to) = (after(a.from), after(a.to));
+        let one = |id: &Id| {
+            let now = self.session.doc.lookup(*id);
+            let space = now.map(|x| x.0).or_else(|| to.get(id).or(from.get(id)).map(|w| w.space))?;
+            let at = |m: &HashMap<Id, &Was>| m.get(id).map_or_else(|| now.map(|x| x.1.clone()), |w| w.before.clone());
+            Some(Swap { space, id: *id, was: at(&from), is: at(&to) })
+        };
+        a.ids.iter().map(one).collect()
+    }
+    /// What people have taken back or brought back since the last call.
+    fn taken_back(&mut self) -> Option<String> {
+        let (before, d) = (self.untold.take()?, &self.session.doc);
+        let file = if self.ours && !self.written_since() { " The file still has them until you save." } else { "" };
+        (!was(&before, d).is_empty()).then(|| format!("The user has taken back changes of yours in the window; leave it at that. {}{file}", say::changes(&before, d)))
+    }
+
+    /// `before` is the drawing before something was done to it.
+    fn publish(&mut self, said: &str, before: Option<&Document>) {
         if self.session.doc.total() > 0
             && let Some(f) = self.opener.take()
         {
@@ -202,9 +277,14 @@ impl Server {
         }
         if let Some(f) = &self.feed {
             let s = &self.session;
+            let (from, was) = (self.step, before.map(|b| was(b, &s.doc)).unwrap_or_default());
+            if !was.is_empty() {
+                self.step += 1;
+                self.log.push((self.step, was.clone()));
+            }
             // Without one of its own, the place of the last point shows where it is at work.
             let cursor = s.env.cursor.or(s.last_point.map(|at| Cursor { at, angle: 0.0 }));
-            f.publish(&s.doc, News { path: self.path.clone(), saved: !self.dirty(), changed: self.changed.clone(), cursor, said: said.into(), who: self.who.clone(), ..News::default() });
+            f.publish(&s.doc, News { path: self.path.clone(), saved: !self.dirty(), was, from, step: self.step, opened: self.opened, cursor, said: said.into(), who: self.who.clone(), ..News::default() });
         }
     }
     /// Somebody at the window has selected something else.
@@ -270,7 +350,7 @@ impl Server {
         self.session.requests.clear();
         if self.session.doc.revision() != before.revision() {
             self.changed = changed;
-            self.publish(&script);
+            self.publish(&script, Some(&before));
             let now = problems(&self.session.doc);
             let known: HashSet<&String> = self.known.iter().collect();
             let fresh: Vec<&String> = now.iter().filter(|i| !known.contains(i)).collect();
@@ -286,9 +366,7 @@ impl Server {
             self.known = now;
         } else if moved || self.session.env.cursor != cursor {
             // Nothing is new but the place.
-            let changed = std::mem::take(&mut self.changed);
-            self.publish(&script);
-            self.changed = changed;
+            self.publish(&script, None);
         }
         if let Some(f) = ran.failed {
             if ran.lines == 0 {
@@ -305,6 +383,9 @@ impl Server {
     }
 
     fn undo(&mut self, redo: bool) -> Answer {
+        if !redo && self.session.doc.last_step() == Some(TAKEBACK) {
+            return Err("The last step was the user's, in the window. Nothing was undone.".into());
+        }
         let before = self.session.doc.snapshot();
         if redo { self.session.redo() } else { self.session.undo() }
         if self.session.doc.revision() == before.revision() {
@@ -314,7 +395,7 @@ impl Server {
         v.extend(more);
         self.changed = v;
         self.known = problems(&self.session.doc);
-        self.publish(if redo { "REDO" } else { "UNDO" });
+        self.publish(if redo { "REDO" } else { "UNDO" }, Some(&before));
         let mut out = say::changes(&before, &self.session.doc);
         if self.session.doc.space() != before.space() {
             out += &format!(" {}", say::place(&self.session.doc));
@@ -468,9 +549,11 @@ impl Server {
             return Ok(text("New empty drawing, 1:1 on A3."));
         };
         let p = self.inside(p)?;
+        let stamp = files::stamp(&p);
         let (mut doc, r) = files::open(&p).map_err(|e| format!("{}: {e}", self.show(&p)))?;
         let lost = files::refresh(&mut doc, &p, Some(&self.root));
         self.set(doc, Some(p));
+        self.stamp = stamp;
         let mut s = say::summary(&self.session.doc);
         if !r.is_clean() {
             s += &format!("\nNot carried over: {}", files::skipped(&r));
@@ -491,6 +574,11 @@ impl Server {
         };
         // All or none, as far as that can be known.
         for p in &paths {
+            if self.path.as_ref() == Some(p) && self.written_since() {
+                // Said once. Whoever asks again knows what is replaced.
+                (self.stamp, self.ours) = (files::stamp(p), false);
+                return Err(format!("{} has been saved by somebody else since. To replace it, save again with overwrite: true.", self.show(p)));
+            }
             if p.exists() && a["overwrite"] != json!(true) && !(self.ours && self.path.as_ref() == Some(p)) {
                 return Err(format!("{} exists. Pass overwrite: true to replace it.", self.show(p)));
             }
@@ -507,16 +595,22 @@ impl Server {
             out.extend(files::changes(&self.session.doc, &p, r12).iter().map(|(_, m)| m.to_string()));
             if shaku_io::Format::from_path(&p).is_some() {
                 self.saved = self.session.doc.revision();
+                self.stamp = files::stamp(&p);
                 self.path = Some(p);
                 self.ours = true;
             }
         }
-        self.publish("");
+        self.publish("", None);
         let left = problems(&self.session.doc).len();
         if left > 0 {
             out.push(format!("The drawing still has {}, see check.", count(left, "problem")));
         }
         Ok(text(out.join("\n")))
+    }
+
+    /// Has somebody else written the file of this drawing? One that is gone is nobody's work.
+    fn written_since(&self) -> bool {
+        self.path.as_deref().and_then(files::stamp).is_some_and(|t| self.stamp != Some(t))
     }
 
     fn inside(&self, s: &str) -> Result<PathBuf, String> {
@@ -678,7 +772,7 @@ fn symbols_like(q: &str) -> Vec<&'static Symbol> {
 /// Commands that make sense without a window, but for those that do for a pick what LAYER and LAYOUT do for a name.
 fn usable(c: &&Command) -> bool {
     use cmd::Group::*;
-    let window = ["OPTIONS", "UNDO", "REDO", "COPYCLIP", "CUTCLIP", "PASTECLIP", "SELECT", "SELECTSIMILAR", "SELECTINVERT", "LAYISO", "LAYUNISO", "LAYMCUR", "LAYOFF", "LAYLCK", "LAYULK", "MODEL", "ISOLATEOBJECTS", "HIDEOBJECTS", "UNISOLATEOBJECTS", "COPYBASE", "CUTBASE", "PASTEORIG", "PASTEBLOCK", "SELECTALL", "CHECK", "AGAIN"];
+    let window = ["OPTIONS", "TAKEBACK", "UNDO", "REDO", "COPYCLIP", "CUTCLIP", "PASTECLIP", "SELECT", "SELECTSIMILAR", "SELECTINVERT", "LAYISO", "LAYUNISO", "LAYMCUR", "LAYOFF", "LAYLCK", "LAYULK", "MODEL", "ISOLATEOBJECTS", "HIDEOBJECTS", "UNISOLATEOBJECTS", "COPYBASE", "CUTBASE", "PASTEORIG", "PASTEBLOCK", "SELECTALL", "CHECK", "AGAIN"];
     !matches!(c.group, File | View) && !window.contains(&c.name)
 }
 

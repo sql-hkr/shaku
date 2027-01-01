@@ -107,6 +107,30 @@ fn saving_again_keeps_the_version_before() {
     assert_eq!(lines, [2, 1]);
 }
 
+/// Somebody corrects the file in another program between two saves of the AI.
+#[test]
+fn what_others_have_saved_is_not_written_over() {
+    let mut t = T::new("others");
+    let p = t.dir.join("root/a.shaku");
+    let change = |secs| std::fs::File::options().write(true).open(&p).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(secs)).unwrap();
+    t.ok("draw", json!({"commands": "LINE 0,0 50,0"}));
+    t.ok("save", json!({"path": "a.shaku"}));
+    t.ok("save", json!({}));
+    change(5);
+    // Programs like to pass overwrite without having been asked to, so the first time it does not count.
+    let s = t.err("save", json!({"path": "a.shaku", "overwrite": true}));
+    assert!(s.contains("a.shaku has been saved by somebody else since"), "{s}");
+    assert!(t.err("save", json!({})).contains("exists"));
+    t.ok("save", json!({"overwrite": true}));
+    t.ok("save", json!({}));
+    // The same for a file that was opened. One that is gone can be written again.
+    t.ok("open", json!({"path": "a.shaku"}));
+    change(9);
+    assert!(t.err("save", json!({"overwrite": true})).contains("somebody else"));
+    std::fs::remove_file(&p).unwrap();
+    t.ok("save", json!({}));
+}
+
 #[test]
 fn what_differs_from_a_file() {
     let mut t = T::new("compare");
@@ -281,7 +305,8 @@ fn window_follows_and_points() {
         panic!("nothing came");
     };
     let Change::Drawing(dir, doc, news) = next(&mut w) else { panic!() };
-    assert_eq!((doc.len(), &news.ids[..], &news.changed[..]), (1, &[2][..], &[2][..]));
+    assert_eq!((doc.len(), &news.ids[..], news.was.len()), (1, &[2][..], 1));
+    assert!(doc.get(2).is_some() && news.was[0].id == 2 && news.was[0].before.is_none() && (news.from, news.step) == (0, 1));
     assert!(news.said.contains("CIRCLE 50,50 5"));
     shaku_host::live::select(&dir, &[2]);
     assert!(t.send("tools/call", json!({"name": "check"}))["result"]["content"][1]["text"].as_str().unwrap().contains("selected #2"));
@@ -291,6 +316,76 @@ fn window_follows_and_points() {
     t.s = Server::new(&t.dir.join("root")).unwrap();
     let Change::Ended(d) = next(&mut w) else { panic!() };
     assert!(d == dir && !dir.exists());
+}
+
+/// Twelve changes in four calls. Three are taken back in the window while the AI waits.
+#[test]
+fn changes_are_taken_back_while_the_ai_waits() {
+    use shaku_host::live::{Ask, Change, Watcher, ask};
+    use std::io::{BufRead, BufReader, Write};
+    let t = T::new("back");
+    let (root, folder) = (t.dir.join("root"), t.dir.join("live"));
+    let mut w = Watcher::start(&folder).unwrap();
+    let mut next = move || {
+        for _ in 0..300 {
+            if let Some(Change::Drawing(dir, doc, news)) = w.poll().pop() {
+                return (dir, doc, news);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("nothing came");
+    };
+    // The server at work, with pipes in place of an app.
+    let ((from_ai, mut ai), (from_server, server)) = (std::io::pipe().unwrap(), std::io::pipe().unwrap());
+    let mut answers = BufReader::new(from_server).lines();
+    std::thread::scope(|scope| {
+        let at_work = scope.spawn(move || {
+            let mut s = Server::new(&root).unwrap();
+            s.show_in_windows(&folder).unwrap();
+            s.serve(BufReader::new(from_ai), server).unwrap();
+        });
+        let mut call = |tool: &str, args: Value| {
+            writeln!(ai, "{}", json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}})).unwrap();
+            answers.next().unwrap().unwrap()
+        };
+        let mut steps = vec![];
+        for n in 0..4 {
+            let lines: Vec<String> = (0..3).map(|i| format!("LINE {0},{1} {0},{2}", i * 100, n * 100, n * 100 + 50)).collect();
+            call("draw", json!({"commands": lines.join("\n")}));
+            let (dir, doc, news) = next();
+            assert_eq!(doc.total(), 3 * (n + 1));
+            steps.push((dir, news.from, news.step, news.ids.clone()));
+        }
+        let take = |call: usize, id: u64, back: bool| {
+            let (dir, from, to, _) = &steps[call];
+            ask(dir, &if back { Ask { ids: vec![id], from: *to, to: *from } } else { Ask { ids: vec![id], from: *from, to: *to } });
+        };
+        // Nobody calls the server now.
+        for (n, (call, id)) in [(0, 2), (1, 5), (3, 12)].into_iter().enumerate() {
+            take(call, id, true);
+            let (_, doc, news) = next();
+            assert!(doc.total() == 11 - n && doc.get(id).is_none() && news.said.is_empty() && !news.saved);
+        }
+        take(1, 5, false);
+        assert_eq!(next().1.all_ids(), [1, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+        // Asking twice, or for what is not so any longer, does nothing.
+        take(1, 5, false);
+        // Undoing would bring them back behind the back of the user.
+        let r = call("undo", json!({}));
+        assert!(r.contains("Nothing was undone.") && r.contains("The user has taken back changes of yours in the window; leave it at that. Removed #2,#12."), "{r}");
+        // It is told once.
+        let r = call("list", json!({"limit": 0}));
+        assert!(r.contains("10 objects") && !r.contains("taken back"), "{r}");
+        assert!(call("undo", json!({})).contains("The last step was the user's"));
+        call("draw", json!({"commands": "ERASE #1 _"}));
+        next();
+        // An object that has been changed again stays as it is.
+        take(0, 1, true);
+        take(0, 3, true);
+        assert_eq!(next().1.all_ids(), [4, 5, 6, 7, 8, 9, 10, 11]);
+        drop(ai);
+        at_work.join().unwrap();
+    });
 }
 
 #[test]
@@ -451,7 +546,7 @@ fn a_cursor_of_its_own() {
     let s = t.ok("draw", json!({"commands": "CURSOR 20,50"}));
     assert!(s.contains("on #1; ahead 100 #1"), "{s}");
     let n = next();
-    assert!(n.changed.is_empty() && n.cursor.unwrap().at == shaku_core::vec2(20., 50.));
+    assert!(n.was.is_empty() && n.cursor.unwrap().at == shaku_core::vec2(20., 50.));
     t.ok("draw", json!({"commands": "LINE ^ ^F"}));
     assert!(t.ok("list", json!({"what": "cursor"})).contains("line 20,50 120,50"));
     assert!(!t.ok("look", json!({"what": "cursor"})).is_empty());

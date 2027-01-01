@@ -8,7 +8,7 @@ widely used on Japanese building sites.
 
 | Subject | Decision | Reason |
 |---|---|---|
-| Code | All of it new. The source of other CAD programs is not consulted | To keep the licence clean |
+| Code | All of it new. What other CAD programs do, and what their users report, is studied; none of their code, symbols, icons or texts is taken | To keep the licence clean |
 | Basis for the formats | Published specifications (JWW: `jwdatafmt.txt` from jwcad.net, DXF: the public Autodesk reference) and the study of real files | As above |
 | Dependencies | Only crates under MIT, Apache-2.0, BSD and similar licences | They go together with the GPL-3.0 of Shaku |
 | Coordinates | `f64`, real size in mm, Y upwards | Precise even at the large coordinates of buildings. They become `f32` only after the change to screen coordinates |
@@ -17,6 +17,30 @@ widely used on Japanese building sites.
 
 One idea was taken from elsewhere, as a concept and not as code: the window and scripts both go through the same named
 commands. Every command can therefore be tested without a screen.
+
+### What comes first
+
+An AI draws and a person answers for the drawing. When two aims are in each other's way, the upper one wins:
+
+1. **No drawing is lost or changed without a word.** What a file format cannot hold, what was not understood and what somebody else has saved meanwhile is told before it is too late.
+   Reading back with our own reader proves little, as a mistake in both goes unseen. A format counts as working when another program has opened the file.
+2. **The person has the last word.** One sees what an AI has done and can take back any part of it. Only one side writes a drawing at a time, so nobody's work is overwritten by a merge.
+3. **Light and fast.** Size, memory, start, the tokens an AI reads and the code to maintain all count. Every limit has a test or a measurement, because such things grow unnoticed.
+4. **Easy to begin with.** Nothing is reachable in one place only, and nothing can be hidden without a way back.
+5. **More functions** come last. The smallest version that solves the problem of a real user is built, and what is open gets finished before something new starts.
+
+Other open CAD programs show why this order: with hundreds of commands and weekly releases, many of their reports are about files that other programs refuse, lost objects, releases that became slower and clicks that are not taken.
+
+### What is left out on purpose
+
+| Left out | Why |
+|---|---|
+| Feature history, constraints, dimensions that drive the shape | A drawing says what is there. Conditions may be checked, but never move anything |
+| Writing DWG | The format is not published, and nobody here can check the result in AutoCAD. A file it refuses is worse than a DXF |
+| LISP, plug-ins, code in drawings | Values, `{…}` and `FOR` cover the need. Foreign code is a risk, and its dialects never end |
+| 3D, land surveying, GIS, building models | Other trades with other data, each as large as Shaku |
+| Several writers in one drawing at once | Nobody has asked for it, and it needs locks or merging |
+| Panels to move and dock | Many small faults for little use. What does not fit a small screen moves into a menu |
 
 ## 2. Structure
 
@@ -371,7 +395,8 @@ two keys, `]` and `[`, serve all of them. The idea is the quickfix list of Vim.
 - When a problem is mended, `]` goes on to the one that was behind it, not back to the start.
 - Files of others have dozens or hundreds of problems, often on purpose, such as a room name across a floor pattern. What a file had when it was opened is therefore kept apart, and what is new comes first.
 - AI is told once that 30 lines are drawn twice, which is short. A person has to see each of them, so the list has one place for each (`Problem::each`).
-- Changes by an AI that lie within 5 mm on paper are one place. The latest 500 are kept.
+- Changes by an AI that lie within 5 mm on paper are one place. The latest 500 are kept. Each can be taken back and brought back, and while one is looked at, what was there before shows in the colors of COMPARE.
+  Whether a change still stands is read from the drawing every time, so the list cannot disagree with it, whoever undid something.
 - A check that breaks off shows `?`, not 0.
 
 ### The icon (`crates/shaku/icon`)
@@ -495,7 +520,7 @@ What an AI pays for is the text it reads, the text it writes and the number of r
   Before writing, the result is read back to make sure that only the intended change was made, and files in an unknown notation are not touched. Permissions and links are kept.
 - **When the window opens**: AI apps start their servers whether they are used or not, so `--show` opens the window once, when there is a first drawing.
 - **Safety**: reading and writing are limited to `--root` (by default the folder it was started in). Symbolic links cannot lead outside.
-  An existing file is overwritten only if this server wrote it or if `overwrite: true` is given.
+  An existing file is overwritten only if this server wrote it last or if `overwrite: true` is given.
 
 ### The cursor of the AI (`cursor`)
 
@@ -516,7 +541,13 @@ What an AI pays for is the text it reads, the text it writes and the number of r
   It writes nothing when no window is watching. The folder disappears when the server ends.
 - When a window finds a locked folder (a thread of its own looks for them), it opens a tab with the name of the AI and shows each change as it arrives.
   If a person edits that tab, the drawing stays theirs and the AI goes on in another tab.
-- In the other direction, only the numbers of the objects selected in the window are passed on. The next reply to the AI says that the user selected #12, so a person can just say "this one".
+- In the other direction, the numbers of the objects selected in the window are passed on. The next reply to the AI says that the user selected #12, so a person can just say "this one".
+- The window can also ask for a change to be taken back (`TAKEBACK`), by leaving a file in the folder. Only the server writes its drawing, so window and AI never have two versions of it.
+  People go through the changes when the AI is done, so the server looks for such files while it waits for the next call.
+  What has changed again since is left alone, as an object cannot be half taken back.
+- The AI is told once, with its next reply, what was taken back. Its own `undo` does not undo what a person did, as it would put back just what somebody did not want.
+- A person may save the drawing meanwhile, in the window or in Jw_cad. `save` then refuses once and says so, even with `overwrite`: AI programs pass that without having been asked to.
+- Once the server has ended, taking back is an ordinary edit of the drawing that stays in the tab. The list keeps both states of each object for that.
 - `shaku --film FOLDER` keeps pictures of the window, one every 0.2 seconds.
 - The GUI also reads an open file again when something else has changed it. With unsaved changes it does not, and asks when saving.
 

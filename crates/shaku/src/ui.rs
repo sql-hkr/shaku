@@ -559,11 +559,12 @@ fn quick(app: &mut App, ui: &mut Ui, all: bool) {
     }
     for name in ["UNDO", "REDO"] {
         let Some(c) = find(name) else { continue };
-        let d = &app.tab().s.doc;
-        let can = if name == "UNDO" { d.can_undo() || d.is_open() } else { d.can_redo() };
+        let tab = app.tab();
+        let d = &tab.s.doc;
+        let can = if name == "UNDO" { d.can_undo() || d.is_open() || tab.live.as_ref().is_some_and(|f| f.can_undo()) } else { d.can_redo() };
         let r = ui.add_enabled_ui(can, |ui| tip(icon_button(ui, &t, name, 24.0, false), c)).inner;
         if r.clicked() {
-            if name == "UNDO" { app.tab().s.step_back() } else { app.tab().s.redo() }
+            if name == "UNDO" { app.undo() } else { app.tab().s.redo() }
         }
     }
 }

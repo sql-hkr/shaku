@@ -1,6 +1,6 @@
 //! What differs between the drawing and another file, in words: for the list in the window, for AI and as a table.
 use crate::files;
-use shaku_core::compare::{Change, What, compare};
+use shaku_core::compare::{Change, What, by_number, compare};
 use shaku_core::near::together;
 use shaku_core::*;
 use shaku_engine::check::{at, num, quoted};
@@ -32,6 +32,8 @@ pub struct Spot {
     /// Of a layout that only the older file has.
     pub gone: bool,
     pub at: BBox,
+    /// Which of the changes.
+    pub of: Vec<usize>,
 }
 
 /// Groups that AI is told of. The rest it can ask for in a smaller part of the drawing.
@@ -49,6 +51,11 @@ impl Compared {
     pub fn new(doc: &Document, other: Document, name: String, dxf: bool) -> Compared {
         let (old, new) = alike(&other, doc, dxf);
         Compared { changes: compare(&old, &new), other, dxf, old, new, name }
+    }
+
+    /// Two states of one drawing.
+    pub fn states(old: Document, new: Document) -> Compared {
+        Compared { changes: by_number(&old, &new), other: Document::new(), dxf: false, old, new, name: String::new() }
     }
 
     pub fn open(doc: &Document, mine: Option<&Path>, p: &Path) -> Result<Compared, String> {
@@ -102,7 +109,7 @@ impl Compared {
                 let sheet = self.sheet((space, gone));
                 let text = self.describe(&of);
                 let text = if sheet.is_empty() { text } else { format!("{sheet}: {text}") };
-                out.push(Spot { text, space, gone, at });
+                out.push(Spot { text, space, gone, at, of: which });
             }
         }
         out

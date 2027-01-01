@@ -22,6 +22,9 @@ pub struct Against {
 }
 
 impl Against {
+    pub fn new(with: Compared, revision: u64) -> Against {
+        Against { with, at: Instant::now(), revision, took: Duration::ZERO }
+    }
     /// Another copy of the drawing may have the same number of a revision.
     pub fn stale(&mut self) {
         self.revision = u64::MAX;
@@ -53,7 +56,7 @@ impl App {
                 let t = self.tab();
                 t.s.info(with.summary());
                 let any = !with.changes.is_empty();
-                t.against = any.then(|| Against { with, at: Instant::now(), revision: t.s.doc.revision(), took: Duration::ZERO });
+                t.against = any.then(|| Against::new(with, t.s.doc.revision()));
                 t.list_differences();
                 if any {
                     t.places.of = Source::Differences;
@@ -95,7 +98,7 @@ impl crate::app::Tab {
     fn list_differences(&mut self) {
         let spots = self.against.as_ref().map(|a| a.with.spots()).unwrap_or_default();
         // A sheet that is gone has no number here.
-        let all = spots.into_iter().map(|s| Place { text: s.text, space: if s.gone { Space::MAX } else { s.space }, at: s.at, ids: vec![], old: false });
+        let all = spots.into_iter().map(|s| Place { text: s.text, space: if s.gone { Space::MAX } else { s.space }, at: s.at, ids: vec![], old: false, did: None });
         self.places.list(Source::Differences).set(all.collect());
     }
 }
