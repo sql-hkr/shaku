@@ -5,6 +5,7 @@
 //! One drawing is open at a time. Files are only touched inside the root directory.
 use crate::live::{Ask, Feed, News, Was, was};
 use crate::versions::Versions;
+use crate::files::Loss;
 use crate::{compare, files, say};
 use serde_json::{Value, json};
 use shaku_core::*;
@@ -54,6 +55,9 @@ pub struct Server {
     path: Option<PathBuf>,
     /// The file was written here, so nothing of anybody else is in it.
     ours: bool,
+    /// What saving over the file would remove from it, and whether that has been said.
+    loss: Option<Loss>,
+    warned: bool,
     /// When that file was written, as far as this server knows.
     stamp: Option<SystemTime>,
     root: PathBuf,
@@ -102,7 +106,7 @@ impl Server {
     pub fn new(root: &Path) -> std::io::Result<Server> {
         let session = Session::new(Document::new());
         let saved = session.doc.revision();
-        Ok(Server { session, path: None, ours: false, stamp: None, root: root.canonicalize()?, saved, changed: vec![], log: vec![], step: 0, opened: 0, untold: None, known: vec![], feed: None, opener: None, pointed: vec![], who: String::new(), versions: None })
+        Ok(Server { session, path: None, ours: false, loss: None, warned: false, stamp: None, root: root.canonicalize()?, saved, changed: vec![], log: vec![], step: 0, opened: 0, untold: None, known: vec![], feed: None, opener: None, pointed: vec![], who: String::new(), versions: None })
     }
 
     /// Let windows show what is drawn.
@@ -215,11 +219,12 @@ impl Server {
     fn dirty(&self) -> bool {
         self.session.doc.revision() != self.saved
     }
-    fn set(&mut self, doc: Document, path: Option<PathBuf>) {
+    fn set(&mut self, doc: Document, path: Option<PathBuf>, loss: Option<Loss>) {
         self.session = Session::new(doc);
         self.saved = self.session.doc.revision();
         self.stamp = path.as_deref().and_then(files::stamp);
         self.path = path;
+        (self.loss, self.warned) = (loss, false);
         self.ours = false;
         self.changed.clear();
         // What a drawing brings along is not news.
@@ -284,7 +289,7 @@ impl Server {
             }
             // Without one of its own, the place of the last point shows where it is at work.
             let cursor = s.env.cursor.or(s.last_point.map(|at| Cursor { at, angle: 0.0 }));
-            f.publish(&s.doc, News { path: self.path.clone(), saved: !self.dirty(), was, from, step: self.step, opened: self.opened, cursor, said: said.into(), who: self.who.clone(), ..News::default() });
+            f.publish(&s.doc, News { path: self.path.clone(), saved: !self.dirty(), loss: self.loss.clone().map(Box::new), was, from, step: self.step, opened: self.opened, cursor, said: said.into(), who: self.who.clone(), ..News::default() });
         }
     }
     /// Somebody at the window has selected something else.
@@ -545,14 +550,15 @@ impl Server {
             return Err("The drawing has unsaved changes. Save it, or pass discard: true.".into());
         }
         let Some(p) = a["path"].as_str().filter(|p| !p.is_empty()) else {
-            self.set(Document::new(), None);
+            self.set(Document::new(), None, None);
             return Ok(text("New empty drawing, 1:1 on A3."));
         };
         let p = self.inside(p)?;
         let stamp = files::stamp(&p);
         let (mut doc, r) = files::open(&p).map_err(|e| format!("{}: {e}", self.show(&p)))?;
         let lost = files::refresh(&mut doc, &p, Some(&self.root));
-        self.set(doc, Some(p));
+        let loss = Loss::of(&p, &r);
+        self.set(doc, Some(p), loss);
         self.stamp = stamp;
         let mut s = say::summary(&self.session.doc);
         if !r.is_clean() {
@@ -579,6 +585,10 @@ impl Server {
                 (self.stamp, self.ours) = (files::stamp(p), false);
                 return Err(format!("{} has been saved by somebody else since. To replace it, save again with overwrite: true.", self.show(p)));
             }
+            if let Some(gone) = self.loss.as_ref().filter(|_| !self.warned).and_then(|l| l.by(p)) {
+                self.warned = true;
+                return Err(format!("Saving over {} removes what Shaku could not read: {gone}. Save under another name, or again with overwrite: true.", self.show(p)));
+            }
             if p.exists() && a["overwrite"] != json!(true) && !(self.ours && self.path.as_ref() == Some(p)) {
                 return Err(format!("{} exists. Pass overwrite: true to replace it.", self.show(p)));
             }
@@ -588,8 +598,12 @@ impl Server {
         let mut out = vec![];
         for p in paths {
             let done = if out.is_empty() { String::new() } else { format!("{}\n", out.join("\n")) };
+            let over = self.loss.as_ref().is_some_and(|l| l.by(&p).is_some());
             let bytes = files::encode(&self.session.doc, &p, r12, look).map_err(|e| format!("{done}{e}"))?;
             let warning = files::write(&p, &bytes, self.versions.as_ref()).map_err(|e| format!("{done}{}: {e}", self.show(&p)))?;
+            if over {
+                self.loss = None;
+            }
             out.push(format!("Wrote {} ({} bytes).", self.show(&p), bytes.len()));
             out.extend(warning.map(|m| m.to_string()));
             out.extend(files::changes(&self.session.doc, &p, r12).iter().map(|(_, m)| m.to_string()));

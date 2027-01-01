@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use shaku_core::snap::SnapModes;
 use shaku_core::*;
 use shaku_engine::{Line, Request, Session, find, i18n, input, m};
-use shaku_host::files::stamp;
+use shaku_host::files::{Loss, stamp};
 use shaku_host::recovery::{Found, Meta, Recovery};
 use shaku_host::{files, updates};
 use shaku_host::versions::{self, Version, Versions};
@@ -113,6 +113,8 @@ pub struct Tab {
     pub r12: bool,
     saved: u64,
     pub stamp: Option<SystemTime>,
+    /// What saving over the file would remove from it.
+    pub loss: Option<Loss>,
     /// Number in the name of a drawing without a file.
     number: usize,
     /// A file the user agreed to replace.
@@ -133,7 +135,7 @@ pub struct Tab {
 impl Tab {
     pub fn new(doc: Document, number: usize) -> Tab {
         let s = Session::new(doc);
-        Tab { saved: s.doc.revision(), s, canvas: Canvas::default(), path: None, r12: false, stamp: None, number, agreed: None, key: 0, copied: None, live: None, places: Places::default(), against: None, shown: None }
+        Tab { saved: s.doc.revision(), s, canvas: Canvas::default(), path: None, r12: false, stamp: None, loss: None, number, agreed: None, key: 0, copied: None, live: None, places: Places::default(), against: None, shown: None }
     }
     pub fn dirty(&self) -> bool {
         self.s.doc.revision() != self.saved
@@ -449,7 +451,7 @@ impl App {
             if now || wait.is_zero() {
                 self.copied_at = Some(Instant::now());
                 for t in self.tabs.iter_mut().filter(|t| stale(t)) {
-                    let meta = Meta { path: t.path.clone(), stamp: t.stamp, r12: t.r12, number: t.number, at: SystemTime::now() };
+                    let meta = Meta { path: t.path.clone(), stamp: t.stamp, r12: t.r12, number: t.number, at: SystemTime::now(), loss: t.loss.clone() };
                     r.write(t.key, &t.s.doc, meta);
                     t.copied = Some(t.s.doc.revision());
                 }
@@ -500,6 +502,7 @@ impl App {
             self.count = self.count.max(meta.number);
             let t = self.tab();
             (t.path, t.stamp, t.r12, t.number) = (meta.path.clone(), meta.stamp, meta.r12, meta.number);
+            t.loss = meta.loss.clone();
             // Like no revision: not saved yet.
             t.saved = u64::MAX;
             t.copied = matches!(adopted, Some(Ok(()))).then(|| t.s.doc.revision());
@@ -531,6 +534,7 @@ impl App {
                 let t = self.tab();
                 t.path = Some(p.into());
                 t.stamp = stamp(p);
+                t.loss = Loss::of(p, &r);
                 t.s.info(m!("Opened {} ({} objects)", p.display(), t.s.doc.total()));
                 if let Some(k) = r.unit_scale {
                     t.s.info(m!("Converted to millimetres (factor {})", k));
@@ -579,7 +583,13 @@ impl App {
     /// Ask for a name; the extension is added when missing.
     pub fn ask_path(&mut self, ext: &str, kind: &str) -> Option<PathBuf> {
         let t = self.tab();
-        let stem = t.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| t.title(), |s| s.to_string_lossy().into());
+        let mut stem = t.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| t.title(), |s| s.to_string_lossy().into());
+        // Not the one name under which something would be lost.
+        if let (Some(l), Some(p)) = (&t.loss, &t.path)
+            && l.by(&p.with_file_name(format!("{stem}.{ext}"))).is_some()
+        {
+            stem += "-2";
+        }
         let mut d = rfd::FileDialog::new().add_filter(kind, &[ext]).set_file_name(format!("{stem}.{ext}"));
         if let Some(dir) = t.path.as_ref().and_then(|p| p.parent()) {
             d = d.set_directory(dir);
@@ -620,6 +630,10 @@ impl App {
     }
 
     pub fn write(&mut self, p: &Path, r12: bool) -> bool {
+        if let Some(gone) = self.tab().loss.as_ref().and_then(|l| l.by(p)) {
+            self.dialog = Some(Dialog::Lossy(p.into(), r12, gone));
+            return false;
+        }
         let versions = self.versions.clone();
         let t = self.tab();
         t.s.cancel();
@@ -658,11 +672,12 @@ impl App {
     /// As a new drawing, so that neither the file nor the drawing of now is touched.
     pub fn open_version(&mut self, of: &Path, v: &Version) {
         match files::open_of(&v.file, of) {
-            Ok((mut doc, _)) => {
+            Ok((mut doc, r)) => {
                 files::refresh(&mut doc, of, None);
                 self.add(doc);
                 let t = self.tab();
                 t.unsaved();
+                t.loss = Loss::of(of, &r);
                 t.s.info(m!("Opened {} as it was on {}. Save it to keep it.", title(Some(of), 0), versions::date(v.at)));
             }
             Err(e) => self.fail(m!("Cannot open {}: {}", v.file.display(), e).to_string()),
@@ -746,7 +761,8 @@ impl App {
             if now.is_none() || now == t.stamp || t.dirty() || t.s.command().is_some() {
                 continue;
             }
-            if let Ok((doc, _)) = files::open(p) {
+            if let Ok((doc, r)) = files::open(p) {
+                t.loss = Loss::of(p, &r);
                 let (env, view) = (t.s.env.clone(), t.canvas.view);
                 t.s = Session::new(doc);
                 t.s.env = env.moved_to(&t.s.env);
@@ -756,6 +772,9 @@ impl App {
                 t.places.reset();
                 t.against.iter_mut().for_each(Against::stale);
                 t.s.info(m!("Reloaded {}", p.display()));
+                if !r.is_clean() {
+                    t.s.error(m!("Not carried over: {}", files::skipped(&r)));
+                }
                 t.stamp = now;
             }
         }

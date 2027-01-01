@@ -5,8 +5,10 @@ use shaku_core::*;
 use shaku_engine::cmd::{Clip, attach_block, drawing};
 use shaku_engine::i18n::Msg;
 use shaku_engine::{Request, Session, m};
+use serde::{Deserialize, Serialize};
 use shaku_io::{CUT_OFF, Error, Format, Report};
 use shaku_render::{Look, Page, pdf, png, raster, svg};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -38,6 +40,26 @@ pub fn open_of(path: &Path, of: &Path) -> Result<(Document, Report), Error> {
         }
     }
     Ok((doc, report))
+}
+
+/// What is in a file but not in the drawing read from it, and would go if it was saved over.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Loss {
+    path: PathBuf,
+    what: BTreeMap<String, usize>,
+}
+
+impl Loss {
+    pub fn of(path: &Path, r: &Report) -> Option<Loss> {
+        // Pictures that cannot be shown are written again as they were.
+        let what: BTreeMap<_, _> = r.skipped.iter().filter(|x| x.0 != "picture data").map(|(k, n)| (k.clone(), *n)).collect();
+        (!what.is_empty()).then(|| Loss { path: path.into(), what })
+    }
+    /// What goes when `to` is written, if it is that file, under whatever name.
+    pub fn by(&self, to: &Path) -> Option<String> {
+        let same = to.canonicalize().is_ok_and(|a| self.path.canonicalize().is_ok_and(|b| a == b));
+        same.then(|| listed(&self.what))
+    }
 }
 
 /// Write a file. What was in a drawing before is kept; if that fails, the message says so.
@@ -196,8 +218,12 @@ fn spaced(s: &str) -> String {
 
 /// `{type: count}` as readable text.
 pub fn skipped(r: &Report) -> String {
+    listed(&r.skipped)
+}
+
+fn listed(what: &BTreeMap<String, usize>) -> String {
     let one = |(k, n): (&String, &usize)| if k == CUT_OFF { reason(k) } else { format!("{} × {n}", reason(k)) };
-    r.skipped.iter().map(one).collect::<Vec<_>>().join(", ")
+    what.iter().map(one).collect::<Vec<_>>().join(", ")
 }
 
 /// Object types keep the name the file gives them, everything else is translated.

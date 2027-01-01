@@ -1,6 +1,7 @@
 //! `shaku convert | render | info | run | parts | history | mcp`.
 use crate::versions::{self, Versions};
 use crate::compare::{self, Compared};
+use crate::files::Loss;
 use crate::{files, live, mcp, printer};
 use serde_json::{Value, json};
 use shaku_core::*;
@@ -108,6 +109,10 @@ fn split<'a>(a: &[&'a str], flags: &[&str], valued: &[&str]) -> Result<(Vec<&'a 
 }
 
 fn load(p: &str) -> Result<shaku_core::Document, String> {
+    Ok(load_to_save(p)?.0)
+}
+
+fn load_to_save(p: &str) -> Result<(shaku_core::Document, Option<Loss>), String> {
     let (mut d, r) = files::open(Path::new(p)).map_err(|e| format!("{p}: {e}"))?;
     let lost = files::refresh(&mut d, Path::new(p), None);
     if !lost.is_empty() {
@@ -119,14 +124,18 @@ fn load(p: &str) -> Result<shaku_core::Document, String> {
     if !r.is_clean() {
         eprintln!("{p}: {}", m!("Not carried over: {}", files::skipped(&r)));
     }
-    Ok(d)
+    Ok((d, Loss::of(Path::new(p), &r)))
 }
 
-fn write(doc: &shaku_core::Document, out: &str, r12: bool, look: Look) -> Res {
+fn write(doc: &shaku_core::Document, loss: Option<Loss>, out: &str, r12: bool, look: Look) -> Res {
     let p = Path::new(out);
+    let gone = loss.and_then(|l| l.by(p));
     let data = files::encode(doc, p, r12, look).map_err(|e| format!("{out}: {e}"))?;
     if let Some(m) = files::write(p, &data, Versions::standard().as_ref()).map_err(|e| format!("{out}: {e}"))? {
         eprintln!("{m}");
+    }
+    if let Some(g) = gone {
+        eprintln!("{out}: {}", m!("No longer in the file, because Shaku could not read it: {}", g));
     }
     for (_, m) in files::changes(doc, p, r12) {
         eprintln!("{out}: {m}");
@@ -139,7 +148,8 @@ fn convert(a: &[&str]) -> Res {
     let [i, o] = pos[..] else { return Err(HELP.into()) };
     let has = |f| opt.iter().any(|x| x.0 == f);
     let look = if has("--dark") { Look::SCREEN } else { Look { mono: has("--mono"), ..Look::PAPER } };
-    write(&load(i)?, o, has("--r12"), look)
+    let (doc, loss) = load_to_save(i)?;
+    write(&doc, loss, o, has("--r12"), look)
 }
 
 fn print(a: &[&str]) -> Res {
@@ -189,10 +199,11 @@ fn run(a: &[&str]) -> Res {
     };
     let text = if script == "-" { std::io::read_to_string(std::io::stdin()) } else { std::fs::read_to_string(script) };
     let text = text.map_err(|e| format!("{script}: {e}"))?;
-    let mut s = Session::new(match input {
-        Some(i) => load(i)?,
-        None => shaku_core::Document::new(),
-    });
+    let (doc, loss) = match input {
+        Some(i) => load_to_save(i)?,
+        None => (shaku_core::Document::new(), None),
+    };
+    let mut s = Session::new(doc);
     let r = s.script(&text);
     for l in &s.log {
         if let Line::Info(t) = l {
@@ -207,7 +218,7 @@ fn run(a: &[&str]) -> Res {
         println!("{}", r?);
     }
     match opt.iter().find(|o| o.0 == "-o") {
-        Some((_, out)) => write(&s.doc, out, opt.iter().any(|o| o.0 == "--r12"), Look::PAPER),
+        Some((_, out)) => write(&s.doc, loss, out, opt.iter().any(|o| o.0 == "--r12"), Look::PAPER),
         None => Ok(()),
     }
 }

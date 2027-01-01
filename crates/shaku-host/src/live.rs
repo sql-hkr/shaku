@@ -4,6 +4,7 @@
 //! window looks into the folders whose lock is held. The other way, it leaves the ids of the
 //! selected objects, so that people can point at things, and asks for changes to be taken back:
 //! only the server writes its drawing.
+use crate::files::Loss;
 use crate::recovery::private_dir;
 use serde::{Deserialize, Serialize};
 use shaku_core::compare::by_number;
@@ -37,6 +38,8 @@ pub struct News {
     pub path: Option<PathBuf>,
     /// The file holds just this.
     pub saved: bool,
+    /// What saving over the file would remove from it.
+    pub loss: Option<Box<Loss>>,
     /// Numbers of the objects in their order: files do not keep them.
     pub ids: Vec<Id>,
     /// The changed ones, as they were after the step `from`. Now it is after the step `step`.

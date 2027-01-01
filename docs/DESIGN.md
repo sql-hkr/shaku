@@ -557,6 +557,8 @@ What an AI pays for is the text it reads, the text it writes and the number of r
   What has changed again since is left alone, as an object cannot be half taken back.
 - The AI is told once, with its next reply, what was taken back. Its own `undo` does not undo what a person did, as it would put back just what somebody did not want.
 - A person may save the drawing meanwhile, in the window or in Jw_cad. `save` then refuses once and says so, even with `overwrite`: AI programs pass that without having been asked to.
+- What could not be read goes with the drawing (`files::Loss`), also into the copy for a restart and to windows that follow an AI, because the file loses it only
+  when it is saved over, long after it was said. The window asks, `save` refuses once, and the command line, which cannot ask, says what is gone.
 - Once the server has ended, taking back is an ordinary edit of the drawing that stays in the tab. The list keeps both states of each object for that.
 - `shaku --film FOLDER` keeps pictures of the window, one every 0.2 seconds.
 - The GUI also reads an open file again when something else has changed it. With unsaved changes it does not, and asks when saving.
