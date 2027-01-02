@@ -13,7 +13,7 @@ mod schematic;
 mod select;
 mod shapes;
 
-pub use layout::next_name;
+pub use layout::{next_name, ratio};
 pub use manage::{Clip, PAPERS, attach_block, delete_layer, describe, drawing, set_current};
 pub use schematic::part_rows;
 

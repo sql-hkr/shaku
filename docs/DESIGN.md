@@ -521,6 +521,8 @@ What an AI pays for is the text it reads, the text it writes and the number of r
   A dimension is compared by the number people read: a replaced text that is a plain number has to be the measured value, and a chain has to add up to the dimension over it.
   Less than one in the last place passes, because writing 333.34 once is how a chain of thirds is made to come out right. So does a factor of 1000, metres on a drawing in millimetres.
   Only the nearest chain is compared, and a part that is already told as wrong is left out, so that one mistake is told once.
+  The scale in the title block (texts on the layer `FRAME`, as `FRAME` writes them, also after a JWW file) has to be that of the drawing, or on a layout that of a viewport.
+  If it gives several scales, none is told: the others are for details or another size of paper. `1/50` counts only next to the word, because `1/3` may be the number of a sheet.
   Only objects near each other are compared (`near` in `shaku-core`), so about 75,000 objects take around 0.2 seconds.
 - **Layouts**: replies cover the whole drawing and say when the space has changed. Problems on a layout begin with its name, and `look` and `list` take
   that name, so a sheet can be checked without going there. With layouts, the model is no longer compared with a sheet.

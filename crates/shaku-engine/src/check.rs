@@ -111,6 +111,7 @@ pub fn check(doc: &Document) -> Vec<Problem> {
         // With layouts the model needs no sheet of its own.
         if s != MODEL || t.layouts.is_empty() {
             paper(d, &mut out);
+            title(d, &seen.scales(d), &mut out);
         }
         if s == MODEL {
             seen.whole(&mut out);
@@ -134,6 +135,15 @@ impl<'a> Seen<'a> {
     fn new(doc: &'a Document) -> Seen<'a> {
         let on = |e: &'a Entity| if let Kind::Viewport(v) = &e.kind { Some(&**v).filter(|v| !v.off) } else { None };
         Seen { views: doc.everywhere().filter(|(_, i, e)| doc.is_drawn(*i, e)).filter_map(|(s, i, e)| Some((s, i, on(e)?))).collect(), model: doc.view(MODEL) }
+    }
+
+    /// What a title block may say. None on a layout without viewports: what is drawn there can have any scale.
+    fn scales(&self, d: &Document) -> Vec<f64> {
+        let s = d.settings();
+        if d.space() == MODEL {
+            return std::iter::once(s.scale).chain(s.groups.iter().map(|g| g.scale)).collect();
+        }
+        self.views.iter().filter(|v| v.0 == d.space()).map(|v| v.2.scale).collect()
     }
 
     /// Objects of the model that no viewport shows from end to end. A detail may cut off what
@@ -543,6 +553,59 @@ fn dimensions(doc: &Document, out: &mut Vec<Problem>) {
             out.push(these(doc, msg, [parts, vec![all.id]].concat(), &[]));
         }
     }
+}
+
+const SCALE: [&str; 3] = ["SCALE", "尺度", "縮尺"];
+
+/// The scale a text gives, as `1:50`, `S=1/50 (A3)` or `2:1`, and whether it can be nothing else:
+/// `1/3` alone may also be the first of three sheets.
+fn scale_in(s: &str) -> Option<(f64, bool)> {
+    let (word, rest) = s.split_at(s.find(|c: char| c.is_ascii_digit())?);
+    let word = word.trim_end_matches([':', '=']);
+    let rest = rest.split('(').next()?.replace(',', "");
+    let (a, b) = rest.split_once([':', '/'])?;
+    let n = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0);
+    let (a, b) = (n(a)?, n(b)?);
+    let known = word == "S" || SCALE.contains(&word);
+    ((a == 1.0 || b == 1.0) && (word.is_empty() || known)).then(|| (b / a, known || rest.contains(':')))
+}
+
+/// The scale in the title block is a plain text and stays when that of the drawing changes.
+fn title(doc: &Document, real: &[f64], out: &mut Vec<Problem>) {
+    let mut v: Vec<(Id, BBox, String, String)> = vec![];
+    for (id, e) in doc.iter().filter(|(i, e)| on_layer(doc, e, "FRAME") && matches!(e.kind, Kind::Text(_) | Kind::Insert(_)) && doc.is_visible(*i, e)) {
+        for x in doc.expand(e) {
+            let Kind::Text(t) = &x.kind else { continue };
+            let plain = input::normalize(&t.content).to_uppercase().split_whitespace().collect::<String>();
+            if !plain.is_empty() {
+                v.push((id, BBox::of(t.corners()), t.content.trim().into(), plain));
+            }
+        }
+    }
+    // The value is beside the word or below it.
+    let values: HashSet<usize> = v
+        .iter()
+        .filter(|w| SCALE.contains(&w.3.trim_end_matches(':')))
+        .flat_map(|w| {
+            let (l, c) = (w.1, w.1.center());
+            let beside = |p: Vec2| p.x > l.max.x && (p.y - c.y).abs() < l.size().y;
+            let below = |p: Vec2| p.y < l.min.y && p.x > l.min.x;
+            let next = |fits: &dyn Fn(Vec2) -> bool| (0..v.len()).filter(|n| fits(v[*n].1.center())).min_by(|a, b| v[*a].1.center().dist(c).total_cmp(&v[*b].1.center().dist(c)));
+            [next(&beside), next(&below)]
+        })
+        .flatten()
+        .collect();
+    let said: Vec<(usize, f64)> = (0..v.len()).filter_map(|n| scale_in(&v[n].3).filter(|s| s.1 || values.contains(&n)).map(|s| (n, s.0))).collect();
+    // With several, others than that of the drawing are for details, or for another size of paper.
+    let [(n, k)] = said[..] else { return };
+    if real.is_empty() || real.iter().any(|r| (r - k).abs() <= 1e-3 * r) {
+        return;
+    }
+    let mut right: Vec<String> = real.iter().take(if doc.space() == MODEL { 1 } else { real.len() }).map(|k| crate::cmd::ratio(*k)).collect();
+    right.sort();
+    right.dedup();
+    let (id, b, s, _) = &v[n];
+    out.push(found(m!("The title block says {} (#{}) at {}, but the scale is {}", s, id, at(b.center()), right.join(", ")), *b, [*id]));
 }
 
 fn paper(doc: &Document, out: &mut Vec<Problem>) {

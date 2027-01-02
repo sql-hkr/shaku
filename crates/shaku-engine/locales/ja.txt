@@ -1177,6 +1177,7 @@ Dimensions {} add up to {}, but #{} over the same length says {} = 寸法 {} の
 Object #{} ends at {}, {} away from #{} at {}: they should meet = オブジェクト #{} の端 {} が {} 離れていて、#{}（{}）に届いていません
 Beyond the frame ({}): {} = 図枠（{}）からはみ出しています: {}
 Over the title block ({}): {} = 表題欄（{}）に重なっています: {}
+The title block says {} (#{}) at {}, but the scale is {} = 表題欄の尺度は {}（#{}、{}）ですが、正しくは {} です
 Beyond the sheet ({}): {} = 用紙（{}）からはみ出しています: {}
 The drawing ({}) is not on the sheet ({}). MOVE ALL _ all.c sheet.c puts it in the middle = 図面（{}）が用紙（{}）の上にありません。MOVE ALL _ all.c sheet.c で中央に移せます
 The drawing ({} x {}) is larger than the sheet at 1:{}; it needs 1:{}, or something was drawn far away = 図面（{} × {}）が 1:{} の用紙に入りません。1:{} にするか、離れた所のオブジェクトを確かめてください
