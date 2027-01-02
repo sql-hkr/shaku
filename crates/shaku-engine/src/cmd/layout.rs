@@ -218,5 +218,9 @@ pub fn scale_of_sheet(doc: &Document) -> String {
         }
         k = *first;
     }
+    ratio(k)
+}
+
+pub fn ratio(k: f64) -> String {
     if k >= 1.0 { format!("1:{}", input::fmt(k)) } else { format!("{}:1", input::fmt(1.0 / k)) }
 }

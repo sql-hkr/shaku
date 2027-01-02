@@ -1426,6 +1426,44 @@ fn check_as_a_command() {
     assert!(said(&run("LINE 0,0 50,0\nLINE 0,0 50,0\nCHECK"), "Drawn twice in the same place: #2"));
 }
 
+#[test]
+fn title_blocks_give_the_scale() {
+    let told = |s: &str| -> Vec<(String, Vec<Id>)> {
+        let v = check::check(&run(s).doc).into_iter().map(|p| (p.english(), p.ids));
+        v.filter(|p| p.0.contains("The title block says")).collect()
+    };
+    // The title block begins at 290,10 mm, and the scale is 60,4.5 further.
+    let frame = "PAPER A3\nDWGSCALE 50\nFRAME A 1 B\n";
+    assert_eq!(told(frame), []);
+    assert_eq!(told(&format!("{frame}DWGSCALE 100")), [("The title block says 1:50 (#13) at 17500,725, but the scale is 1:100".into(), vec![13])]);
+    assert_eq!(told("PAPER A3\nDWGSCALE 0.5\nFRAME A 1 B\nDWGSCALE 1")[0].0, "The title block says 2:1 (#13) at 175,7.25, but the scale is 1:1");
+
+    // Written in other ways; what is no scale, or one of several, is left alone.
+    let as_text = |s: &str| told(&format!("{frame}DWGSCALE 100\nFIND \"1:50\" \"{s}\"")).len();
+    for t in ["1/50", "S=1:50", "Ｓ＝１／５０", "SCALE 1:50", "縮尺 1/50 (A3)", "1:2,500"] {
+        assert_eq!(as_text(t), 1, "{t}");
+    }
+    for t in ["NTS", "As shown", "1:100", "1/100", "S=1/100 (A3)", "11:30", "1:50, 1:10", "-"] {
+        assert_eq!(as_text(t), 0, "{t}");
+    }
+    let more = |s: &str| told(&format!("{frame}DWGSCALE 100\nLAYER S FRAME\nTEXT 14600,1000 150 0 \"{s}\"")).len();
+    assert_eq!((more("S=1:20"), more("1:100"), more("B")), (0, 0, 1));
+    // The first of three sheets is no scale, whether the value is below the word or beside it.
+    assert_eq!(told("PAPER A3\nFRAME A 1/3 B\nFIND \"1:1\" NTS"), []);
+    let rows = |scale: &str| told(&format!("DWGSCALE 1\nLAYER M FRAME\nTEXT 300,30 3 0 尺度\nTEXT 330,30 3 0 {scale}\nTEXT 300,22 3 0 図番\nTEXT 330,22 3 0 1/3")).len();
+    assert_eq!((rows("1/50"), rows("NTS")), (1, 0));
+
+    // On a layout it is that of a viewport. Without one nobody can tell.
+    let sheet = "LINE 0,0 5000,0\nLAYOUT N P\nLAYOUT S P\nPAPER A3\nMVIEW S 50 20,50 200,200\nFRAME A 1 B\n";
+    let other = |s: &str| told(&format!("{sheet}FIND \"1:50\" \"1:20\"\n{s}"));
+    assert_eq!(told(sheet), []);
+    let v = other("");
+    assert!(v.len() == 1 && v[0].0.starts_with("P: The title block says 1:20 (#") && v[0].0.ends_with("but the scale is 1:50"), "{v:?}");
+    assert_eq!(other("MVIEW S 20 210,50 400,200"), []);
+    assert!(other("MVIEW S 10 210,50 400,200")[0].0.ends_with("but the scale is 1:10, 1:50"));
+    assert_eq!(told("LAYOUT N P\nLAYOUT S P\nPAPER A3\nFRAME A 1 B\nFIND \"1:1\" \"1:50\""), []);
+}
+
 /// The coil of a contact is often on another sheet.
 #[test]
 fn circuits_go_on_over_sheets() {
