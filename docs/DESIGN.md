@@ -285,6 +285,10 @@ In a script this happens after the last line.
 The points where the cursor stopped are kept in `Session::guides`, and commands get only the final point. Running commands again is not affected.
 Ordinary snaps come first, and ortho mode is combined by taking the intersection. The tracking lines disappear with every confirmed point.
 
+A snap typed by name (`END`, `CEN`, …) holds for the next point, clicked or typed, and for nothing else (`Session::place`). If there is none near, the point
+is refused instead of taken as it is, since a gap of half a millimetre looks right and breaks hatches and areas later. On an object it may lie far away, such as the centre of a circle
+touched on its edge. The snaps that are always on do not change coordinates that are typed.
+
 ### Commands that draw several things at once
 
 - `CIRCUIT` (shaku-symbols `circuit`): draws one rung of a sequence circuit from one line of text. Items in a row are in series, `( … | … )` is parallel, and the last one is the load.

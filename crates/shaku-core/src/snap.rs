@@ -81,14 +81,27 @@ pub struct Snap {
 /// Best snap within `r` of the cursor. `base` is the previous point, needed by
 /// the perpendicular and tangent snaps; `extra` holds points of the running command.
 pub fn find(doc: &Document, cur: Vec2, r: f64, modes: SnapModes, base: Option<Vec2>, extra: &[Vec2]) -> Option<Snap> {
+    search(doc, cur, r, modes, base, extra, false)
+}
+
+/// The snap somebody has asked for by name. If there is none near, it is that of the object pointed at,
+/// however far away: the centre of a circle touched on its edge, the foot on a line touched anywhere.
+pub fn asked(doc: &Document, cur: Vec2, r: f64, kind: SnapKind, base: Option<Vec2>) -> Option<Snap> {
+    let mut m = SnapModes(0);
+    m.set(kind, true);
+    search(doc, cur, r * 3.0, m, base, &[], false).or_else(|| search(doc, cur, r, m, base, &[], true))
+}
+
+fn search(doc: &Document, cur: Vec2, r: f64, modes: SnapModes, base: Option<Vec2>, extra: &[Vec2], far: bool) -> Option<Snap> {
     let (around, r) = doc.around(cur, r);
+    let reach = if far { f64::INFINITY } else { r };
     let mut best: Option<(f64, Snap)> = None;
     let mut offer = |kind: SnapKind, p: Vec2| {
         if !modes.has(kind) {
             return;
         }
         let d = p.dist(cur);
-        if d > r {
+        if d > reach {
             return;
         }
         // Weaker snaps only win when nothing better is in reach.
@@ -131,7 +144,10 @@ pub fn find(doc: &Document, cur: Vec2, r: f64, modes: SnapModes, base: Option<Ve
                 Kind::Text(t) => offer(SnapKind::Insertion, t.pos),
                 k => {
                     for c in k.curves() {
-                        candidates(&c, cur, r, base, &mut offer);
+                        if far && c.project(cur).1.dist(cur) > r {
+                            continue;
+                        }
+                        candidates(&c, cur, reach, base, &mut offer);
                         if near.len() < 400 && c.bbox().grow(r).contains(cur) && c.project(cur).1.dist(cur) <= r * 1.5 {
                             near.push(c);
                         }
@@ -146,7 +162,7 @@ pub fn find(doc: &Document, cur: Vec2, r: f64, modes: SnapModes, base: Option<Ve
             }
         }
     }
-    if modes.has(SnapKind::Intersection) {
+    if modes.has(SnapKind::Intersection) && !far {
         for i in 0..near.len() {
             for j in i + 1..near.len() {
                 for h in near[i].intersect(&near[j]) {
@@ -165,7 +181,6 @@ fn candidates(c: &Curve, cur: Vec2, r: f64, base: Option<Vec2>, offer: &mut impl
         offer(SnapKind::Mid, c.point(0.5));
     }
     if let Curve::Arc { c: o, start, sweep, .. } | Curve::Ellipse { c: o, start, sweep, .. } = c {
-        // The centre can be reached from the centre itself or from the curve.
         if cur.near(*o, r) {
             offer(SnapKind::Center, *o);
         }
