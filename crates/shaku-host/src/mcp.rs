@@ -35,7 +35,7 @@ FOR x,name IN 0,LDK {w},"Bed room":
   TEXT MC {x+w/2},2730 250 0 "{name}"
 END
 After IN, with blanks between them: values, ranges first..last or first..last..step, or several values each as here. ^ is power; sqrt sin atan2 min round pi …, in degrees. Names stay for later calls. A loop with a mistake is taken back whole.
-Set DWGSCALE and PAPER first; heights of texts are real size (2.5 mm on paper at 1:100 is 250), symbols and dimensions follow the scale.
+Set DWGSCALE and PAPER first; heights of texts and scales of hatches are real size (2.5 mm on paper at 1:100 is 250, and the usual hatch scale is 100), symbols and dimensions follow the scale.
 DWGSCALE 100 / PAPER A3 (or width,height) / FRAME "title" "number" "author" (10 mm inside the sheet, title block 120x24 mm lower right) / LANG ja (words in parts lists and frames)
 Input is in the order of AutoCAD's command line.
 LAYER M walls C 3 walls LT CENTER walls LW 0.5 walls (M makes and uses it, S name goes back) — linetypes CENTER DASHED DOT PHANTOM

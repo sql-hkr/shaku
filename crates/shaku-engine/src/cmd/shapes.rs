@@ -185,7 +185,7 @@ pub fn room_tag(io: &mut Io) -> Res {
 
 pub fn break_line(io: &mut Io) -> Res {
     let k = io.doc.settings().scale;
-    let mut size = 5.0 * k;
+    let mut size = 5.0;
     let a = loop {
         match io.ask(Want::Point, m!("Specify first point for breakline")).key("S", "Size").get()? {
             Input::Point(p) => break p,
@@ -193,6 +193,8 @@ pub fn break_line(io: &mut Io) -> Res {
         }
     };
     let b = io.point_from(m!("Specify second point for breakline"), a)?;
+    // As DIMSCALE does in AutoCAD.
+    let size = size * k;
     if a.dist(b) <= size / 2.0 {
         return Err(Stop::Fail(m!("Too large for these objects")));
     }

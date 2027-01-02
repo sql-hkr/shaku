@@ -108,6 +108,36 @@ fn modifying() {
 }
 
 #[test]
+fn sizes_one_types_are_drawing_units() {
+    let hatches = |s: &Session| {
+        let scale = |k| if let Kind::Hatch(Hatch { fill: HatchFill::Pattern { scale, .. }, .. }) = k { Some(scale) } else { None };
+        kinds(s).into_iter().filter_map(scale).map(|x| x.round()).collect::<Vec<_>>()
+    };
+    let mut s = run("DWGSCALE 100\nRECTANG 0,0 9000,6000\nHATCH 5,5\nHATCH P ANSI31 250 0 5,5\nHATCH 5,5\nTEXTSIZE 250\nTEXT 0,0 _ 0 a\nLTSCALE 50");
+    // The first one fits the drawing by itself, the last one is like the one before.
+    assert_eq!(hatches(&s), [100., 250., 250.]);
+    assert!(matches!(&kinds(&s)[4], Kind::Text(t) if close(t.height, 250.)));
+    // Files keep what it is on paper.
+    let d = s.doc.settings();
+    assert!(close(d.text_height, 2.5) && close(d.ltscale, 0.5));
+    // What is asked for again shows drawing units too, and Enter changes nothing.
+    s.script("TEXTSIZE _\nLTSCALE _\nHATCHEDIT #3 _ NET _ 0").unwrap();
+    let d = s.doc.settings();
+    assert!(close(d.text_height, 2.5) && close(d.ltscale, 0.5));
+    assert_eq!(hatches(&s), [100., 250., 250.]);
+    // Another scale takes along what comes next, and not what is there.
+    s.script("DWGSCALE 50\nHATCH 5,5\nTEXT 0,0 _ 0 a").unwrap();
+    assert_eq!(hatches(&s), [100., 250., 250., 125.]);
+    assert!(matches!(kinds(&s).last(), Some(Kind::Text(t)) if close(t.height, 125.)));
+
+    // 5 on paper: 250 up and down, and 2 on paper beyond the ends.
+    for size in ["", "S 5"] {
+        let b = run(&format!("DWGSCALE 100\nBREAKLINE {size} 0,0 9000,0")).doc.extents();
+        assert!(at(b.min, -200., -250.) && at(b.max, 9200., 250.), "{b:?}");
+    }
+}
+
+#[test]
 fn corners_and_joints_become_what_one_expects() {
     // The last object, on the layer of the two lines or, if they differ, on the current one.
     let layer = |second: &str, now: &str, cmd: &str| {

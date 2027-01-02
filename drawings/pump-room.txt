@@ -24,8 +24,8 @@ LAYER S 躯体
 PLINE {o.x-90},{o.y+500} {o.x-90},{o.y-90} {o.x+3700},{o.y-90} {o.x+3700},{o.y+90} {o.x+90},{o.y+90} {o.x+90},{o.y+500} C
 PLINE {o.x+5500},{o.y-90} {o.x+6090},{o.y-90} {o.x+6090},{o.y+4590} {o.x-90},{o.y+4590} {o.x-90},{o.y+1100} {o.x+90},{o.y+1100} {o.x+90},{o.y+4410} {o.x+5910},{o.y+4410} {o.x+5910},{o.y+90} {o.x+5500},{o.y+90} C
 LAYER S ハッチング
-HATCH P ANSI31 1 0 {o.x},{o.y+300}
-HATCH P ANSI31 1 0 {o.x},{o.y+1300}
+HATCH P ANSI31 50 0 {o.x},{o.y+300}
+HATCH P ANSI31 50 0 {o.x},{o.y+1300}
 ; Double door SD-1, louver AG-1, fan EF-1 high in the wall
 LAYER S 建具
 FOR s,x IN 1,3700 -1,5500:
@@ -86,8 +86,8 @@ FOR x IN 840 1640 2440: RECTANG {s.x+x},{s.y} {s.x+x+300},{s.y+600}
 LINE {s.x-1000},{s.y-150} {s.x-90},{s.y-150}
 LINE {s.x+6090},{s.y-150} {s.x+7300},{s.y-150}
 LAYER S ハッチング
-HATCH P ANSI31 1 0 {s.x},{s.y+2000}
-FOR x IN 840 1640 2440: HATCH P ANSI31 1 0 {s.x+x+150},{s.y+300}
+HATCH P ANSI31 50 0 {s.x},{s.y+2000}
+FOR x IN 840 1640 2440: HATCH P ANSI31 50 0 {s.x+x+150},{s.y+300}
 LAYER S 機器
 RECTANG {s.x+790},{s.y+600} {s.x+2790},{s.y+700}
 RECTANG {s.x+790},{s.y+700} {s.x+2790},{s.y+2700}

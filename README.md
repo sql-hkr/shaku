@@ -283,6 +283,7 @@ Names and the order of the input follow the AutoCAD command line (`LAYER`, `HATC
 
 - `DWGSCALE`, `ARRANGE`, `DISTRIBUTE`, `WALLJOIN`, `DOOR`, `WINDOW`, `SYMBOL` and a few others are commands of Shaku that AutoCAD does not have.
 - Some other names work too, such as `DLINE` for `MLINE` or `PRINT` for `PLOT`.
+- `DWGSCALE` also changes the default height of texts, the default scale of hatches and `LTSCALE`, so that they look the same on paper. All three are in drawing units: at 1:100 a text height of 250 is 2.5 mm.
 - The width of `MLINE` (`S`) is the distance of the lines itself, not a factor of a multiline style.
 - `_` in scripts is Enter. In front of a command name, as in `_LINE`, it is accepted too.
 - `ARRAY` makes separate objects. Their number cannot be changed afterwards.

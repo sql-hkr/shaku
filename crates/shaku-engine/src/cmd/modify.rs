@@ -46,13 +46,12 @@ pub fn edit_hatch(io: &mut Io) -> Res {
     let ids = io.select(m!("Select hatch objects"))?;
     let of = |io: &Io, i: Id| if let Some(Kind::Hatch(h)) = io.doc.get(i).map(|e| &e.kind) { Some(h.clone()) } else { None };
     let Some(first) = ids.iter().find_map(|i| of(io, *i)) else { return Err(Stop::Fail(m!("No hatch was selected"))) };
-    let k = io.doc.settings().scale;
     let old = match &first.fill {
-        HatchFill::Pattern { name, angle, scale } => (name.clone(), scale / k, angle.to_degrees()),
-        _ => ("SOLID".into(), 1.0, 0.0),
+        HatchFill::Pattern { name, angle, scale } => (name.clone(), *scale, angle.to_degrees()),
+        _ => ("SOLID".into(), io.doc.settings().scale, 0.0),
     };
     let (name, scale, angle) = super::draw::ask_pattern(io, old)?;
-    let fill = super::draw::filling(&name, scale * k, angle);
+    let fill = super::draw::filling(&name, scale, angle);
     for i in ids {
         if let Some(h) = of(io, i) {
             io.doc.set_kind(i, Kind::Hatch(Hatch { fill: fill.clone(), ..h }));
