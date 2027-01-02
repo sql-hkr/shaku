@@ -235,6 +235,8 @@ Objects that could not be understood when reading are never dropped in silence: 
 - Running it with the cursor position as provisional input gives the result before it is confirmed. That is the preview.
 
 - Coordinates: `10,20` / `@10,20` / `@100<45` / a number alone (a distance towards the cursor). Full-width input is changed to half-width.
+- At the end of a line, a script ends the command with Enter. Where Enter would do something instead, such as `MOVE` by the coordinates of the base point (`Ask::aloud`), the line has to say it with `_`:
+  a target that was forgotten must not move anything.
 - One command = one undo. Esc ends a command and keeps the parts already confirmed.
 - `input::number` reads numbers as calculations: the four operations, powers, brackets, `sqrt`, `sin` and others, with angles in degrees.
 

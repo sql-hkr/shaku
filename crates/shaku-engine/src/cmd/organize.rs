@@ -59,7 +59,7 @@ pub fn copy_to_layer(io: &mut Io) -> Res {
     let ids = io.select(m!("Select objects to copy"))?;
     let layer = target_layer(io)?;
     let a = io.ask(Want::Point, m!("Specify base point (Enter: in place)")).enter().get()?;
-    let d = if let Input::Point(a) = a { io.point_from(m!("Specify target point"), a)? - a } else { Vec2::ZERO };
+    let d = if let Input::Point(a) = a { io.displacement(a)? } else { Vec2::ZERO };
     let new = super::modify::transform(io, &ids, &Transform::translate(d), true);
     move_to(io, &new, layer);
     Ok(())

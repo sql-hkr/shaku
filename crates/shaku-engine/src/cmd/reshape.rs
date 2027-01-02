@@ -395,7 +395,7 @@ pub fn ncopy(io: &mut Io) -> Res {
         return Err(Stop::Fail(m!("Nothing selected")));
     }
     let a = io.ask(Want::Point, m!("Specify base point (Enter: in place)")).enter().get()?;
-    let d = if let Input::Point(a) = a { io.point_from(m!("Specify target point"), a)? - a } else { Vec2::ZERO };
+    let d = if let Input::Point(a) = a { io.displacement(a)? } else { Vec2::ZERO };
     for e in found {
         io.doc.insert(Entity { kind: e.kind.transform(&Transform::translate(d)), ..e });
     }
