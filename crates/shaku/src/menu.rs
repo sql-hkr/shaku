@@ -18,7 +18,7 @@ const TEXTS: &[Item] = &[("SCALETEXT", ""), ("JUSTIFYTEXT", ""), ("TORIENT", "")
 const LABELLED: &[Item] = &[("TEXTEDIT", ""), ("BLOCKREPLACE", "*"), ("EXPLODE", "")];
 const BLOCK: &[Item] = &[("BLOCKREPLACE", "*"), ("EXPLODE", "")];
 const BLOCKS: &[Item] = &[("BLOCKREPLACE", "*"), ("COUNT", ""), ("ARRANGE", ""), ("DISTRIBUTE", ""), ("EXPLODE", "")];
-const LINEAR: &[Item] = &[("DIMCONTINUE", ASKS), ("DIMBASELINE", ASKS), ("DIMTEDIT", ""), ("TEXTEDIT", "")];
+const MEASURED: &[Item] = &[("DIMCONTINUE", ASKS), ("DIMBASELINE", ASKS), ("DIMTEDIT", ""), ("TEXTEDIT", "")];
 const DIMENSION: &[Item] = &[("DIMTEDIT", ""), ("TEXTEDIT", "")];
 const DIMENSIONS: &[Item] = &[("DIMSPACE", "")];
 const LINE: &[Item] = &[("OFFSET", ""), ("TRIM", ASKS), ("EXTEND", ASKS), ("FILLET", ASKS), ("LENGTHEN", ASKS)];
@@ -47,7 +47,7 @@ fn suitable(d: &Document, ids: &BTreeSet<Id>) -> &'static [Item] {
             Kind::Text(_) => TEXT,
             Kind::Insert(i) if d.tables().blocks.get(&i.block).is_some_and(|b| !b.attdefs.is_empty()) => LABELLED,
             Kind::Insert(_) => BLOCK,
-            Kind::Dimension(x) if matches!(x.kind, DimKind::Linear { .. }) => LINEAR,
+            Kind::Dimension(x) if matches!(x.kind, DimKind::Linear { .. } | DimKind::Angular { .. } | DimKind::Ordinate { .. }) => MEASURED,
             Kind::Dimension(_) => DIMENSION,
             Kind::Line { .. } => LINE,
             Kind::Arc { .. } => ARC,
@@ -164,7 +164,7 @@ fn run(app: &mut App, name: &'static str, words: &str) {
         let s = &mut app.tab().s;
         // Continued from the dimension that is selected, not from the last one.
         if matches!(name, "DIMCONTINUE" | "DIMBASELINE") {
-            s.env.last_dim = s.selection.first().copied();
+            s.env.last_dim = s.selection.first().map(|i| (*i, s.env.last_dim == Some((*i, true))));
         }
         s.claim();
         return app.run(name);

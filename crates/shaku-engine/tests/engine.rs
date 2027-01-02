@@ -1310,6 +1310,56 @@ fn dims(s: &Session) -> Vec<(String, f64)> {
 }
 
 #[test]
+fn dimensions_go_on_from_the_right_one() {
+    let v = |s: &str| dims(&run(s)).into_iter().map(|d| (d.1 * 1e6).round() / 1e6).collect::<Vec<_>>();
+    let last = |s: &str| kinds(&run(s)).into_iter().rev().find_map(|k| if let Kind::Dimension(d) = k { Some(d.kind) } else { None }).unwrap();
+    // The lines of 200,0 go to 0° and 45°. No linear dimension is continued behind one's back.
+    let angle = "DIMLINEAR 0,0 100,0 50,20\nLINE 200,0 300,0 _\nLINE 200,0 270,70 _\nDIMANGULAR 250,0 235,35 260,20\n";
+    assert_eq!(v(&format!("{angle}DIMCONTINUE 200,50 100,0 _")), [100., 45., 45., 90.]);
+    assert_eq!(v(&format!("{angle}DIMBASELINE 200,50 100,0 _")), [100., 45., 90., 180.]);
+    let DimKind::Angular { v: c, at: p, .. } = last(&format!("{angle}DIMCONTINUE 200,50 _")) else { panic!() };
+    // On the same arc, between 45° and 90°.
+    assert!(close(c.dist(p), 60f64.hypot(20.)) && close((p - c).angle().to_degrees(), 67.5));
+    // Each one further out, by three times the height of the text.
+    let DimKind::Angular { v: c, at: p, .. } = last(&format!("{angle}DIMBASELINE 200,50 _")) else { panic!() };
+    let pitch = 3. * run("").doc.settings().dim_style().text_height;
+    assert!(close(c.dist(p), 60f64.hypot(20.) + pitch));
+    // The second line lies clockwise of the first: it goes on that way, in one command and in the next.
+    let turned = angle.replace("250,0 235,35", "235,35 250,0");
+    assert_eq!(v(&format!("{turned}DIMCONTINUE 200,-50 _\nDIMCONTINUE 150,-50 _")), [100., 45., 90., 45.]);
+    assert_eq!(v(&format!("{turned}DIMBASELINE 200,-50 _")), [100., 45., 135.]);
+    // Ordinates end on the same line, and stay with their axis.
+    let ordinate = "DIMLINEAR 0,0 100,0 50,20\nDIMORDINATE O 5,5 25,15 X 25,40\n";
+    for c in ["DIMCONTINUE", "DIMBASELINE"] {
+        assert_eq!(v(&format!("{ordinate}{c} 45,18 65,0 _")), [100., 20., 40., 60.]);
+        assert!(matches!(last(&format!("{ordinate}{c} 45,18 _")), DimKind::Ordinate { on, at: p, y: false, .. } if at(on, 45., 18.) && at(p, 45., 40.)));
+    }
+    // A radius is no start, so it asks.
+    assert!(Session::default().script("CIRCLE 0,0 5\nDIMLINEAR 0,0 10,0 0,20\nDIMRADIUS #1 9,9\nDIMCONTINUE 30,0 _").is_err());
+    assert_eq!(v("CIRCLE 0,0 5\nDIMLINEAR 0,0 10,0 0,20\nDIMRADIUS #1 9,9\nDIMCONTINUE #2 30,0 _"), [10., 5., 20.]);
+
+    // From the extension line nearer to where it was picked, whether by S or Enter.
+    let two = "DIMLINEAR 0,0 100,0 50,20\nDIMLINEAR 500,0 530,0 510,20\n";
+    for (words, size) in [("S 5,20 -50,0", 50.), ("_ 5,20 -50,0", 50.), ("S 95,20 150,0", 50.), ("S #1 150,0", 50.), ("550,0", 20.)] {
+        assert_eq!(v(&format!("{two}DIMCONTINUE {words} _")), [100., 30., size], "{words}");
+    }
+    for (words, size) in [("S 95,20 -50,0", 150.), ("S #1 150,0", 150.), ("550,0", 50.)] {
+        assert_eq!(v(&format!("{two}DIMBASELINE {words} _")), [100., 30., size], "{words}");
+    }
+    // U takes back one of them. Enter twice ends it with nothing done.
+    assert_eq!(v(&format!("{two}DIMCONTINUE 550,0 590,0 U 560,0 _")), [100., 30., 20., 10.]);
+    assert_eq!(v(&format!("{two}DIMCONTINUE _ _")), [100., 30.]);
+    // Layer and style are those of the one it goes on from, the rest is current.
+    let s = run("LAYER M X\nDIMLINEAR 0,0 100,0 50,20\nLAYER S 0\nDIMSTYLE T 7\nDIMCONTINUE 150,0 _");
+    let d = s.doc.iter().map(|x| x.1.clone()).collect::<Vec<_>>();
+    assert_eq!(s.doc.tables().layer(d[1].props.layer).name.as_ref() as &str, "X");
+    let (Kind::Dimension(a), Kind::Dimension(b)) = (&d[0].kind, &d[1].kind) else { panic!() };
+    assert_eq!(a.style, b.style);
+    // What is not seen is not gone on from.
+    assert!(Session::default().script("LAYER M X\nDIMLINEAR 0,0 100,0 50,20\nLAYER S 0\nLAYER OFF X\nDIMCONTINUE 150,0 _").is_err());
+}
+
+#[test]
 fn more_dimensions() {
     let v = |s: &str| dims(&run(s)).into_iter().map(|d| d.1.round()).collect::<Vec<_>>();
     assert_eq!(v("DIMLINEAR 0,0 10,0 0,20\nDIMBASELINE 30,0 60,0 _"), [10., 30., 60.]);
