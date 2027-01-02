@@ -229,6 +229,7 @@ Objects that could not be understood when reading are never dropped in silence: 
 - A command is an ordinary function `fn(&mut Io) -> Result<…>` that asks for its input from top to bottom with `io.point(…)`, `io.select(…)` and so on.
 - When input is missing, it stops there. When the next input comes, the drawing goes back to where the command began, and the command runs
   again from the start with all the input so far. No state machine has to be written by hand, and "one step back" only drops the last input.
+  While objects are selected, which is no input until it is done, it drops the last step of that.
 - Running it with the cursor position as provisional input gives the result before it is confirmed. That is the preview.
 
 - Coordinates: `10,20` / `@10,20` / `@100<45` / a number alone (a distance towards the cursor). Full-width input is changed to half-width.
@@ -252,6 +253,8 @@ Afterwards the command inside is remembered as if it had been typed out, so it c
   All other points move by the same amount as the first, so a distance never changes.
 - Objects picked one by one cannot be guessed, so from there on the command asks as usual.
 - What a command leaves selected is replaced by the next pick instead of added to. Otherwise `.` would change the first objects again.
+- Only `.` takes what the last command has left selected, as it is about the same change. Any other command asks, as in AutoCAD, or `E` after `ROTATE` would erase
+  objects nobody has chosen for that. `P` gives them back. What is lit is meant where one acts on it directly: its menu, Delete, copy and cut. `SELECT` and its like exist to choose, so theirs is taken.
 
 ### Finding a command by a few letters (`search`)
 
@@ -386,7 +389,7 @@ The top row is the same on both kinds of screen, so that nothing has to be looke
 - A right click on an object selects it if nothing else is, and the menu begins with what is done most with that kind. Several of one kind have a list of their own, and different kinds share a short one.
 - What suits all kinds is a row of icons at the top, always in the same place. The menu thereby fits into the smallest window.
 - The object is known, so nothing asks for it again: `Session::start_on` gives it as the answer to the first question for objects, whenever that comes. `OFFSET` asks for the distance first.
-- Typed commands and scripts do not work that way. A command may have left something selected, and the script would then change the wrong object.
+- Typed commands do not work that way. What was selected before answers their very first question only, and scripts start with nothing selected.
 - `TRIM`, `FILLET` and others for which the place matters still ask, as a right click is not meant to say which part goes away.
 - `BLOCKREPLACE` changes all blocks of a name, as in AutoCAD. From the menu it takes `*`, which cannot be a name, and changes only what is selected.
 

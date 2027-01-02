@@ -315,6 +315,7 @@ impl App {
             t.s.doc.switch(p.space);
             let d = &t.s.doc;
             t.s.selection = p.ids.iter().copied().filter(|i| d.get(*i).is_some_and(|e| d.is_visible(*i, e))).collect();
+            t.s.claim();
         }
         if t.s.doc.space() == p.space {
             t.canvas.look_at(&t.s.doc, p.at);

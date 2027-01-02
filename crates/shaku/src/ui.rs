@@ -1543,6 +1543,7 @@ fn layers(app: &mut App, ui: &mut Ui) {
         Some(Act::Pick(i)) => {
             s.cancel();
             s.selection = s.doc.iter().filter(|(n, e)| e.props.layer == i && s.doc.is_visible(*n, e)).map(|(n, _)| n).collect();
+            s.claim();
         }
         Some(Act::All(on)) => {
             let cur = s.doc.tables().current_layer;

@@ -13,6 +13,7 @@ fn leave(io: &mut Io, ids: Vec<Id>) -> Res {
     }
     io.say(filter::selected(ids.len()));
     io.leave_selected(ids);
+    io.chosen = true;
     Ok(())
 }
 

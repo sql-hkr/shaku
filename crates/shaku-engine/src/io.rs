@@ -82,6 +82,8 @@ pub struct Io<'a> {
     pub(crate) requests: Vec<Request>,
     pub(crate) keep: bool,
     pub(crate) select: Option<Vec<Id>>,
+    /// To choose them was the purpose, so that the next command takes them.
+    pub(crate) chosen: bool,
     pub(crate) last: Option<Vec2>,
     /// What `AGAIN` has run.
     pub(crate) inside: Option<crate::again::Inside>,
@@ -109,6 +111,7 @@ impl<'a> Io<'a> {
             requests: vec![],
             keep: false,
             select: None,
+            chosen: false,
             last,
             inside: None,
             aperture,

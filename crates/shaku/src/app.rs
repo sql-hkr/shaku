@@ -1018,7 +1018,9 @@ impl App {
             }
         }
         let some = !self.tab().s.selection.is_empty();
+        // Unlike a typed command, these keys are about what is lit.
         if idle && some && (press(Modifiers::NONE, Key::Delete) || press(Modifiers::NONE, Key::Backspace)) {
+            self.tab().s.claim();
             self.run("ERASE");
         }
         // Copy and paste arrive as events of their own.
@@ -1036,6 +1038,7 @@ impl App {
             })
         });
         if (copy || cut) && idle && some {
+            self.tab().s.claim();
             self.run(if cut { "CUTCLIP" } else { "COPYCLIP" });
             ctx.copy_text(ui::CLIP.into());
         }
