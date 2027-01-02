@@ -9,7 +9,7 @@ pub mod scene;
 pub mod svg;
 
 pub use page::Page;
-pub use scene::{Fill, Ink, Options, Pen, Sink, Width, draw, draw_entity, triangulate};
+pub use scene::{Fill, Ink, Options, Pen, Sink, Width, draw, draw_entity, draw_page, triangulate};
 
 use shaku_core::Rgb;
 

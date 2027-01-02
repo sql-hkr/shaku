@@ -163,4 +163,32 @@ mod tests {
             assert!(l.page.scale.is_finite() && l.page.scale > 0.0);
         }
     }
+
+    /// Who gets a part of a drawing must not find the rest in the file.
+    #[test]
+    fn a_window_leaves_the_rest_out() {
+        let circle = |x: i32, y: i32| Kind::Circle { c: vec2(x as f64, y as f64) * 10.0, r: 3.0 };
+        let (mut one, mut all) = (Document::new(), Document::new());
+        one.add(circle(20, 12));
+        for i in 0..1000 {
+            all.add(circle(i % 40, i / 40));
+        }
+        all.add(Kind::Text(Text::new(vec2(300., 200.), 5.0, "ABC")));
+        let window = |x0: f64, y0: f64, x1: f64, y1: f64| Setup { area: Area::Window(BBox::new(vec2(x0, y0), vec2(x1, y1))), ..Setup::default() };
+        let file = |d: &Document, s: &Setup| (pdf::write(d, &s.layout(d).page, Look::PAPER), String::from_utf8(svg::write(d, &s.layout(d).page, Look::PAPER)).unwrap());
+        let around = window(195., 115., 205., 125.);
+        assert_eq!(file(&one, &around), file(&all, &around));
+
+        // 30 by 20 on A3 with 5 mm to spare is enlarged 13.667 times, and its left lower corner is at 5,11.833 mm.
+        let mut d = Document::new();
+        d.add(Kind::Line { a: vec2(-500., 10.), b: vec2(500., 10.) });
+        let sq = [vec2(-500., -500.), vec2(15., -500.), vec2(15., 10.), vec2(-500., 10.)].map(PVertex::from).to_vec();
+        d.add(Kind::Hatch(Hatch { loops: vec![sq], fill: HatchFill::Solid }));
+        let s = file(&d, &window(0., 0., 30., 20.)).1;
+        let cut: Vec<&str> = s.split("<path d=\"").skip(2).map(|l| l.split('"').next().unwrap()).collect();
+        // The line ends half its width of 0.25 mm and 0.1 mm outside, the area 0.1 mm.
+        assert_eq!(cut, ["M4.775 148.5L415.225 148.5", "M4.9 285.267L210 285.267L210 148.5L4.9 148.5Z"]);
+        assert!(s.contains("<clipPath id=\"c1\"><path d=\"M5 285.167L415 285.167L415 11.833L5 11.833Z\"/></clipPath><g clip-path=\"url(#c1)\">"), "{s}");
+        assert_eq!(s.matches("<g").count(), s.matches("</g>").count());
+    }
 }

@@ -198,10 +198,9 @@ impl<'a> Seen<'a> {
         }
         for (n, (a, v)) in own.iter().enumerate() {
             for (b, w) in &own[n + 1..] {
-                let (f, g) = (v.frame(), w.frame());
-                let both = BBox { min: vec2(f.min.x.max(g.min.x), f.min.y.max(g.min.y)), max: vec2(f.max.x.min(g.max.x), f.max.y.min(g.max.y)) };
+                let both = v.frame().common(&w.frame());
                 // Frames may overlap where one of them is empty.
-                if both.size().x > 0.1 && both.size().y > 0.1 && both.min.x < both.max.x && both.min.y < both.max.y && self.shows(v, &both) && self.shows(w, &both) {
+                if both.size().x > 0.1 && both.size().y > 0.1 && self.shows(v, &both) && self.shows(w, &both) {
                     out.push(found(m!("Viewports #{} and #{} are on top of each other ({})", a, b, area(&both)), both, [*a, *b]));
                 }
             }
@@ -228,10 +227,8 @@ fn covered(doc: &Document, e: &Entity) -> BBox {
     if all.is_empty() || v.off {
         return BBox::EMPTY;
     }
-    let (m, f) = (v.map(), v.frame());
-    let b = BBox::of(all.corners().map(|p| m.apply(p)));
-    let b = BBox { min: vec2(b.min.x.max(f.min.x), b.min.y.max(f.min.y)), max: vec2(b.max.x.min(f.max.x), b.max.y.min(f.max.y)) };
-    if b.min.x > b.max.x || b.min.y > b.max.y { BBox::EMPTY } else { b }
+    let m = v.map();
+    BBox::of(all.corners().map(|p| m.apply(p))).common(&v.frame())
 }
 
 fn name(id: Id, i: &Insert) -> String {

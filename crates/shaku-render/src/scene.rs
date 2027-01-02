@@ -1,4 +1,5 @@
 //! Flattening: entities become polylines and filled areas.
+use crate::Page;
 use crate::font;
 use crate::raster::{self, Placed};
 pub use lyon_tessellation::FillRule;
@@ -123,10 +124,10 @@ impl Sink for Window<'_> {
         if !self.clip.intersects(&all) {
             return;
         }
-        if closed {
-            pts.push(pts[0]);
-        }
         if wide > 0.0 {
+            if closed {
+                pts.push(pts[0]);
+            }
             // The edge of the frame cuts through its width as well.
             let loops: Vec<Vec<Vec2>> = pts.windows(2).filter_map(|w| cut(&bar(w[0], w[1], wide / 2.0), &self.clip)).collect();
             if !loops.is_empty() {
@@ -134,35 +135,72 @@ impl Sink for Window<'_> {
             }
             return;
         }
-        let mut run: Vec<Vec2> = vec![];
-        for w in pts.windows(2) {
-            let Some((a, b)) = self.clip.clip(w[0], w[1]) else { continue };
-            if run.last() != Some(&a) {
-                if run.len() > 1 {
-                    self.sink.stroke(&run, false, pen);
-                }
-                run = vec![a];
-            }
-            run.push(b);
-        }
-        if run.len() > 1 {
-            self.sink.stroke(&run, false, pen);
-        }
+        stroke_in(&self.clip, &pts, closed, pen, self.sink);
     }
 
     fn fill(&mut self, a: &Fill, ink: Ink) {
-        let m = a.m.then(self.m);
-        let all = BBox::of(a.loops.iter().flatten().map(|p| m.apply(*p)));
-        if self.clip.contains_box(&all) {
-            return self.sink.fill(&Fill { m, ..*a }, ink);
+        fill_in(&self.clip, &Fill { m: a.m.then(self.m), ..*a }, ink, self.sink);
+    }
+}
+
+fn stroke_in(clip: &BBox, pts: &[Vec2], closed: bool, pen: Pen, sink: &mut dyn Sink) {
+    let mut run: Vec<Vec2> = vec![];
+    let back = closed.then(|| [pts[pts.len() - 1], pts[0]]);
+    for w in pts.windows(2).chain(back.as_ref().map(|w| &w[..])) {
+        let Some((a, b)) = clip.clip(w[0], w[1]) else { continue };
+        if run.last() != Some(&a) {
+            if run.len() > 1 {
+                sink.stroke(&run, false, pen);
+            }
+            run = vec![a];
         }
-        if !self.clip.intersects(&all) {
-            return;
+        run.push(b);
+    }
+    if run.len() > 1 {
+        sink.stroke(&run, false, pen);
+    }
+}
+
+fn fill_in(clip: &BBox, a: &Fill, ink: Ink, sink: &mut dyn Sink) {
+    let all = BBox::of(a.loops.iter().flatten().map(|p| a.m.apply(*p)));
+    if clip.contains_box(&all) {
+        return sink.fill(a, ink);
+    }
+    if !clip.intersects(&all) {
+        return;
+    }
+    let loops: Vec<Vec<Vec2>> = a.loops.iter().filter_map(|l| cut(&l.iter().map(|p| a.m.apply(*p)).collect::<Vec<_>>(), clip)).collect();
+    if !loops.is_empty() {
+        sink.fill(&Fill { loops: &loops, rule: a.rule, tris: None, m: Transform::IDENTITY }, ink);
+    }
+}
+
+/// For files: whoever gets a part of a drawing must not find the rest behind it. What is cut ends
+/// a little outside, where the file itself cuts it off, so that no round end of a line shows.
+pub fn draw_page(doc: &Document, page: &Page, sink: &mut dyn Sink) {
+    draw(doc, &page.options(), &mut Sheet { sink, page, area: page.area().grow(0.1 * page.scale) });
+}
+
+struct Sheet<'a> {
+    sink: &'a mut dyn Sink,
+    page: &'a Page,
+    area: BBox,
+}
+
+impl Sink for Sheet<'_> {
+    fn stroke(&mut self, pts: &[Vec2], closed: bool, pen: Pen) {
+        let clip = self.area.grow(self.page.width(pen.width) * self.page.scale / 2.0);
+        if clip.contains_box(&BBox::of(pts.iter().copied())) {
+            return self.sink.stroke(pts, closed, pen);
         }
-        let loops: Vec<Vec<Vec2>> =
-            a.loops.iter().filter_map(|l| cut(&l.iter().map(|p| m.apply(*p)).collect::<Vec<_>>(), &self.clip)).collect();
-        if !loops.is_empty() {
-            self.sink.fill(&Fill { loops: &loops, rule: a.rule, tris: None, m: Transform::IDENTITY }, ink);
+        stroke_in(&clip, pts, closed, pen, self.sink);
+    }
+    fn fill(&mut self, a: &Fill, ink: Ink) {
+        fill_in(&self.area, a, ink, self.sink);
+    }
+    fn picture(&mut self, p: &Placed) {
+        if let Some(p) = p.within(&self.area) {
+            self.sink.picture(&p);
         }
     }
 }

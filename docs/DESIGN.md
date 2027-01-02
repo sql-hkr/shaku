@@ -169,6 +169,8 @@ Dependencies go one way only, from top to bottom.
 
 - The calculation that turns area, paper, orientation and scale into one `Page` is only in `Setup::layout`.
   The preview, the printer and the saved PDF all draw its result, so the print is what the preview shows.
+- A PDF or SVG holds only what is on the sheet or in the chosen window (`scene::draw_page`), pictures included: who is given a part of a drawing must not find the rest behind it.
+  Lines are cut a little outside and the file cuts off the rest, so the round ends do not show.
 - Printers get a PDF through the standard input of `lp` from CUPS. It is not scaled (`print-scaling=none`), and landscape sheets are turned upright.
 - Looking for printers, sending, and drawing the preview happen on other threads and never stop the window.
 - On Windows, which has no CUPS, and where there is no printer, the PDF opens in the default viewer.
