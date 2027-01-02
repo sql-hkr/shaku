@@ -278,6 +278,39 @@ fn preselection_and_tracking() {
 }
 
 #[test]
+fn a_typed_snap_is_taken_or_refused() {
+    let last = |t: &str| if let Some(Kind::Line { a, b }) = kinds(&run(t)).pop() { (a, b) } else { panic!("{t}") };
+    assert!(last("LINE 0,0 10,0 _\nLINE 20,20 END 9,0.5 _").1.near(vec2(10., 0.), 1e-9));
+    // On an object it may be further away. From 0,10 the tangents of this circle touch it at ±4.33,2.5.
+    assert!(last("LINE 0,0 100,0 _\nLINE 20,20 END 70,0 _").1.near(vec2(100., 0.), 1e-9));
+    assert!(last("LINE 0,0 100,0 _\nLINE 20,20 PER 70,0 _").1.near(vec2(20., 0.), 1e-9));
+    assert!(last("CIRCLE 0,0 5\nLINE CEN 0,5 20,20 _").0.near(vec2(0., 0.), 1e-9));
+    assert!(last("CIRCLE 0,0 5\nLINE 0,10 TAN 5,0 _").1.near(vec2(75f64.sqrt() / 2., 2.5), 1e-9));
+    assert!(last("LINE 0,0 10,0 _\nLINE M2P END 1,0 END 9,0 5,5 _").0.near(vec2(5., 0.), 1e-9));
+    // Typed coordinates go before the snaps that are always on.
+    assert!(last("LINE 0,0 10,0 _\nLINE 20,20 9,0.5 _").1.near(vec2(9., 0.5), 1e-9));
+
+    let wrong = |t: &str| Session::default().script(t).unwrap_err();
+    assert!(wrong("LINE END 50,50 60,60 _").contains("Endpoint"));
+    assert!(wrong("LINE 0,0 10,0 _\nLINE CEN 5,0 20,20 _").contains("Center"));
+    assert!(wrong("CIRCLE 0,0 5\nLINE TAN 5,0 20,20 _").contains("Tangent need"));
+
+    // In the window the question stays, and the next point is an ordinary one again.
+    let mut s = run("CIRCLE 0,0 5");
+    for w in ["LINE", "0,10", "END", "50,50"] {
+        s.submit(w);
+    }
+    assert!(matches!(s.log.last(), Some(Line::Error(_))) && s.command().is_some());
+    s.submit("CEN");
+    assert!(s.aim(vec2(5., 0.)).p.near(vec2(0., 0.), 1e-9));
+    s.click(vec2(50., 50.));
+    assert!(matches!(s.log.last(), Some(Line::Error(_))) && s.doc.len() == 1);
+    s.click(vec2(50., 50.));
+    s.enter();
+    assert_eq!(kinds(&s)[1], Kind::Line { a: vec2(0., 10.), b: vec2(50., 50.) });
+}
+
+#[test]
 fn script_errors_name_the_line() {
     let mut s = Session::default();
     let e = s.script("LINE 0,0 10,0\nCIRCLE 0,0 abc\nLINE 0,0 1,1").unwrap_err();

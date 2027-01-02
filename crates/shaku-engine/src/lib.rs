@@ -626,7 +626,7 @@ impl Session {
 
     /// What pointing there answers.
     fn pointed(&self, a: &Ask, p: Vec2) -> Input {
-        if a.object && let Some(id) = self.pick_for(a, p) {
+        if a.object && self.snap_once.is_none() && let Some(id) = self.pick_for(a, p) {
             let mut ends = SnapModes(0);
             [SnapKind::End, SnapKind::Intersection, SnapKind::Node].into_iter().for_each(|k| ends.set(k, true));
             if snap::find(&self.doc, p, self.radius() * 0.01, ends, None, &[]).is_none() {
@@ -673,13 +673,13 @@ impl Session {
         if !wants {
             return at(cur);
         }
-        let mut modes = if self.env.osnap { self.env.snaps } else { SnapModes(0) };
-        let mut r = self.radius();
+        let r = self.radius();
         if let Some(k) = self.snap_once {
-            modes = SnapModes(0);
-            modes.set(k, true);
-            r *= 3.0;
+            // That or nothing: a click anywhere else is refused.
+            let snap = snap::asked(&self.doc, cur, r, k, base);
+            return Aim { snap, ..at(snap.map_or(cur, |s| s.p)) };
         }
+        let modes = if self.env.osnap { self.env.snaps } else { SnapModes(0) };
         if modes.0 != 0
             && let Some(s) = snap::find(&self.doc, cur, r, modes, base, &[]) {
                 return Aim { snap: Some(s), ..at(s.p) };
@@ -771,10 +771,25 @@ impl Session {
         best.map(|b| b.1)
     }
 
+    /// A point that was given, or the snap asked for by name there. Taking the point as it is instead
+    /// would leave gaps too small to see.
+    fn place(&mut self, p: Vec2) {
+        let Some(k) = self.snap_once.take() else { return self.answer(Input::Point(p)) };
+        let base = self.ask().and_then(|a| a.base);
+        match snap::asked(&self.doc, p, self.radius(), k, base) {
+            Some(s) => self.answer(Input::Point(s.p)),
+            None if base.is_none() && matches!(k, SnapKind::Perpendicular | SnapKind::Tangent) => {
+                self.error(m!("Perpendicular and Tangent need a point to come from"));
+            }
+            None => self.error(m!("No snap point near there: {}", tr(k.key()))),
+        }
+    }
+
     /// A click at an already tracked point.
     pub fn click(&mut self, p: Vec2) {
         let Some(a) = self.ask() else { return };
         match a.want {
+            Want::Point | Want::Num | Want::Angle if self.snap_once.is_some() => self.place(p),
             Want::Point | Want::Num | Want::Angle => self.answer(self.pointed(a, p)),
             Want::Pick => match self.pick_for(a, p) {
                 Some(id) => self.answer(Input::Pick(id, p)),
@@ -922,13 +937,13 @@ impl Session {
                 } else if let Some(k) = snap_word(&up) {
                     self.snap_once = Some(k);
                 } else if let Some(p) = coordinate {
-                    self.answer(Input::Point(p));
+                    self.place(p);
                 } else if let (Some(d), Some((o, u))) = (number, self.guide()) {
                     // The distance from the remembered point.
-                    self.answer(Input::Point(o + u * d));
+                    self.place(o + u * d);
                 } else if let (Some(d), Some(b), Some(c)) = (number, ask.base, self.cursor) {
                     let u = (c - b).unit();
-                    self.answer(Input::Point(b + u * d));
+                    self.place(b + u * d);
                 } else {
                     self.error(m!("Not a point: {}", text));
                 }
