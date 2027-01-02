@@ -581,6 +581,7 @@ pub fn filling(name: &str, scale: f64, angle: f64) -> HatchFill {
     if name == "SOLID" { HatchFill::Solid } else { HatchFill::Pattern { name: name.into(), angle: angle.to_radians(), scale } }
 }
 
+/// Shows and takes the scale in drawing units.
 pub fn ask_pattern(io: &mut Io, (name, scale, angle): (String, f64, f64)) -> Res<(String, f64, f64)> {
     let list = format!("SOLID, {}", shaku_core::hatch::PATTERNS.join(", "));
     let s = io.text(m!("Pattern ({})", list), &name)?.trim().to_uppercase();
@@ -596,8 +597,11 @@ pub fn ask_pattern(io: &mut Io, (name, scale, angle): (String, f64, f64)) -> Res
 
 pub fn hatch(io: &mut Io) -> Res {
     loop {
-        let (name, scale, angle) = io.env.hatch.clone();
-        let fill = filling(&name, scale * io.doc.settings().scale, angle);
+        // Kept for the paper, so that the next one fits after another DWGSCALE or in another drawing.
+        let (name, on_paper, angle) = io.env.hatch.clone();
+        let k = io.doc.settings().scale;
+        let scale = on_paper * k;
+        let fill = filling(&name, scale, angle);
         let a = io
             .ask(Want::Point, m!("Pick internal point ({}, scale {}, angle {})", name, input::fmt(scale), input::fmt(angle)))
             .key("P", "Pattern")
@@ -617,7 +621,10 @@ pub fn hatch(io: &mut Io) -> Res {
                     None => io.say(m!("No closed area around that point")),
                 }
             }
-            Input::Key("P") => io.env.hatch = ask_pattern(io, (name, scale, angle))?,
+            Input::Key("P") => {
+                let (name, scale, angle) = ask_pattern(io, (name, scale, angle))?;
+                io.env.hatch = (name, scale / k, angle);
+            }
             Input::Key(_) => {
                 let ids = io.select(m!("Select closed objects"))?;
                 let loops: Vec<Vec<PVertex>> = ids.iter().filter_map(|i| outline(&io.doc.get(*i)?.kind)).collect();

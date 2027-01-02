@@ -96,6 +96,7 @@ pub struct Settings {
     pub ltscale: f64,
     /// Sheet size in mm.
     pub paper: (f64, f64),
+    /// On paper. TEXTSIZE shows and takes it times `scale`, and LTSCALE does the same.
     pub text_height: f64,
     pub dim: DimStyle,
     /// Jw_cad layer groups; empty unless the drawing came from a JWW file.

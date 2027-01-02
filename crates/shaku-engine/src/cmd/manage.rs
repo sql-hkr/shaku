@@ -419,8 +419,10 @@ pub fn paper(io: &mut Io) -> Res {
 }
 
 pub fn ltscale(io: &mut Io) -> Res {
-    let v = positive(io.num(m!("Linetype scale"), io.doc.settings().ltscale)?)?;
-    io.doc.tables_mut().settings.ltscale = v;
+    let s = io.doc.settings();
+    let (k, now) = (s.scale, s.ltscale * s.scale);
+    let v = positive(io.num(m!("Linetype scale"), now)?)?;
+    io.doc.tables_mut().settings.ltscale = v / k;
     Ok(())
 }
 
@@ -444,8 +446,10 @@ pub fn units(io: &mut Io) -> Res {
 }
 
 pub fn text_size(io: &mut Io) -> Res {
-    let v = positive(io.num(m!("Text height on paper in mm"), io.doc.settings().text_height)?)?;
-    io.doc.tables_mut().settings.text_height = v;
+    let s = io.doc.settings();
+    let (k, now) = (s.scale, s.text_height * s.scale);
+    let v = positive(io.num(m!("Text height"), now)?)?;
+    io.doc.tables_mut().settings.text_height = v / k;
     Ok(())
 }
 

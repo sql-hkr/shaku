@@ -177,7 +177,7 @@ pub static COMMANDS: &[Command] = &[
     c("REVCLOUD", &["雲マーク"], Draw, "Revision cloud", "[A arc_length] corner corner | P point point … _ | O pick", shapes::revcloud),
     c("WIPEOUT", &["ワイプアウト"], Draw, "Wipeout", "point point … _ (hides what is behind) | P pick Y|N", shapes::wipeout),
     c("BOUNDARY", &["BO", "境界作成"], Draw, "Boundary", "inside_point …", shapes::boundary),
-    c("BREAKLINE", &["破断線"], Draw, "Break line", "[S size] point point", shapes::break_line),
+    c("BREAKLINE", &["破断線"], Draw, "Break line", "[S paper_mm] point point", shapes::break_line),
 
     c("ERASE", &["E", "DEL", "DELETE", "消去", "削除"], Modify, "Erase", "select _", modify::erase),
     c("MOVE", &["M", "移動"], Modify, "Move", "select _ base target", modify::move_),
@@ -292,7 +292,7 @@ pub static COMMANDS: &[Command] = &[
     c("VPLAYER", &["ビューポート画層管理"], Layer, "Layers in viewports", "F|T layers select _ (freeze in viewports)", layout::vplayer),
     c("LTSCALE", &["LTS", "線種尺度"], Layer, "Linetype scale", "factor", manage::ltscale),
     c("INSUNITS", &["挿入単位"], Layer, "Unit of the drawing", "1 inches|2 feet|4 mm|5 cm|6 m (the numbers in its DXF stay and mean this unit: from mm to m everything is 1000 times as large)", manage::units),
-    c("TEXTSIZE", &["文字サイズ"], Layer, "Text height", "paper_mm", manage::text_size),
+    c("TEXTSIZE", &["文字サイズ"], Layer, "Text height", "height", manage::text_size),
     c("PENWIDTH", &["線色の太さ"], Layer, "Lineweight of a color", "color_number mm", manage::pen_width),
     c("DIMSTYLE", &["寸法設定", "DIMSET", "D", "DST", "寸法スタイル", "寸法スタイル管理"], Layer, "Dimension style", "T text_mm | A arrow_mm | S F|D|T|N | P decimals | C Y|N … | AP select _ (existing ones take the style)", manage::dimset),
 

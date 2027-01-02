@@ -1356,8 +1356,8 @@ fn drawing(app: &mut App, ui: &mut Ui) {
     if app.tab().s.doc.space() == MODEL {
         num(ui, t!("Scale 1:"), s.scale, "DWGSCALE");
     }
-    num(ui, t!("Text height"), s.text_height, "TEXTSIZE");
-    num(ui, t!("Linetype scale"), s.ltscale, "LTSCALE");
+    num(ui, t!("Text height"), s.text_height * s.scale, "TEXTSIZE");
+    num(ui, t!("Linetype scale"), s.ltscale * s.scale, "LTSCALE");
     num(ui, t!("Dimension text"), s.dim.text_height, "DIMSTYLE T");
     num(ui, t!("Arrow size"), s.dim.arrow_size, "DIMSTYLE A");
     num(ui, t!("Precision"), s.dim.decimals as f64, "DIMSTYLE P");

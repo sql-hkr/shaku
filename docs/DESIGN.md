@@ -303,6 +303,12 @@ Ordinary snaps come first, and ortho mode is combined by taking the intersection
 - An angle is kept counter-clockwise and does not know which line was given first. `Env::last_dim` remembers it, so that one drawn clockwise goes on clockwise.
 - Enter at the first question chooses another dimension, as in AutoCAD. After that it ends the command, so that in scripts one `_` is enough.
 
+### What the drawing scale does to sizes
+
+- The height of texts, the scale of hatches and `LTSCALE` are shown and typed in drawing units, as in AutoCAD: 250 at 1:100 for 2.5 mm. The drawing and `Env` keep them as on paper, so
+  `DWGSCALE` takes the next ones along and the defaults always fit. What is drawn already stays.
+- Dimensions and the size of `BREAKLINE` are typed as on paper. In AutoCAD `DIMSCALE` multiplies them, and here the drawing scale does.
+
 ### Joining lines and arcs (`JOIN`)
 
 - What touches is put together first, and a gap is bridged only between what is then a plain line or arc. So a piece with a corner never grows over a gap nobody meant.
