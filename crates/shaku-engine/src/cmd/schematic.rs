@@ -180,6 +180,11 @@ pub fn pipe(io: &mut Io) -> Res {
 
 pub fn wire_numbers(io: &mut Io) -> Res {
     let first = io.num(m!("First wire number"), 1.0)?.round().clamp(0.0, 1e6);
+    // New ones next to the old ones would be worse than none.
+    let held = schematic::wire_numbers(io.doc).map(|(_, e)| io.doc.tables().layer(e.props.layer)).find(|l| l.locked);
+    if let Some(l) = held {
+        return Err(Stop::Fail(m!("The layer is locked: {}", l.name)));
+    }
     let n = schematic::number_wires(io.doc, first as u32);
     if n == 0 {
         return Err(Stop::Fail(m!("There are no wires")));
@@ -189,10 +194,13 @@ pub fn wire_numbers(io: &mut Io) -> Res {
 }
 
 pub fn cross_reference(io: &mut Io) -> Res {
-    let (n, lost) = schematic::cross_reference(io.doc);
-    io.say(m!("Updated references of {} coils", n));
-    if !lost.is_empty() {
-        io.say(m!("Contacts without a coil: {}", lost.join(", ")));
+    let r = schematic::cross_reference(io.doc);
+    io.say(m!("Updated references of {} coils", r.coils));
+    if r.locked > 0 {
+        io.say(m!("{} references on locked layers are out of date", r.locked));
+    }
+    if !r.orphans.is_empty() {
+        io.say(m!("Contacts without a coil: {}", r.orphans.join(", ")));
     }
     Ok(())
 }

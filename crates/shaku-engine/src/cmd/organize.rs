@@ -101,7 +101,11 @@ pub fn delete_layers(io: &mut Io) -> Res {
     if ids.contains(&LayerId(0)) || ids.contains(&io.doc.tables().current_layer) {
         return Err(Stop::Fail(m!("Layer 0 and the current layer cannot be deleted")));
     }
-    let names: Vec<String> = ids.iter().map(|i| io.doc.tables().layer(*i).name.clone()).collect();
+    let names = |of: fn(&Layer) -> bool| ids.iter().map(|i| io.doc.tables().layer(*i)).filter(|l| of(l)).map(|l| l.name.clone()).collect::<Vec<_>>();
+    let (names, locked) = (names(|_| true), names(|l| l.locked));
+    if !locked.is_empty() {
+        return Err(Stop::Fail(m!("The layer is locked: {}", locked.join(", "))));
+    }
     if !io.yes(m!("Delete layer {} with all its objects?", names.join(", ")), false)? {
         return Ok(());
     }
