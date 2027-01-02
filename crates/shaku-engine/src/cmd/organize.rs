@@ -1,6 +1,6 @@
 //! Layers of whole sets of objects, groups, blocks and names.
 use super::draw::positive;
-use super::manage::{Clip, ask_layer, block_name, block_name_or, clip, clip_of, set_current};
+use super::manage::{Clip, ask_layer, block_name, block_name_or, clip, clip_of, set_current, tell_hidden};
 use super::select::layers_of;
 use crate::io::*;
 use crate::{Request, input, m};
@@ -159,6 +159,7 @@ fn restore(io: &mut Io, old: &BTreeMap<LayerId, Layer>) {
         let name = l.name.clone();
         io.say(m!("The current layer cannot be frozen: {}", name));
     }
+    tell_hidden(io, old.keys());
 }
 
 pub fn previous_layers(io: &mut Io) -> Res {

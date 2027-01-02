@@ -933,7 +933,9 @@ fn set_props(app: &mut App, f: impl Fn(&mut Props)) {
         if ids.is_empty() {
             let mut p = d.current_props();
             f(&mut p);
-            cmd::set_current(d, p.layer)?;
+            if p.layer != d.tables().current_layer {
+                cmd::set_current(d, p.layer)?;
+            }
             let t = d.tables_mut();
             (t.current.color, t.current.linetype, t.current.weight) = (p.color, p.linetype, p.weight);
         }
@@ -1530,8 +1532,9 @@ fn layers(app: &mut App, ui: &mut Ui) {
                 let r = cmd::delete_layer(d, i);
                 if r.is_err() {
                     d.tables_mut().current_layer = old;
+                    return r;
                 }
-                r
+                if let (true, Some(o)) = (old == i, other) { cmd::set_current(d, o) } else { r }
             });
             if let Err(e) = r {
                 s.error(e);

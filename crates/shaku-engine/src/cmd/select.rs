@@ -150,7 +150,7 @@ pub fn isolate(io: &mut Io) -> Res {
         t.layers.get_mut(i).expect("just listed").visible = false;
     }
     if let (false, Some(first)) = (keep.contains(&t.current_layer), keep.first()) {
-        t.current_layer = *first;
+        super::manage::set_current(io.doc, *first).map_err(Stop::Fail)?;
     }
     io.say(m!("Hid {} layers. LAYUNISO shows them again.", hide.len()));
     // Twice in a row: all of them come back.
@@ -176,9 +176,7 @@ pub fn hide(io: &mut Io) -> Res {
     let ids = layers_of(io)?;
     let t = io.doc.tables_mut();
     ids.iter().filter_map(|i| t.layers.get_mut(i).map(|l| l.visible = false)).count();
-    if ids.contains(&t.current_layer) {
-        io.say(m!("The current layer is hidden now"));
-    }
+    super::manage::tell_hidden(io, &ids);
     Ok(())
 }
 
