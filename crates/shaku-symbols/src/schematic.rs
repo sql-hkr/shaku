@@ -84,10 +84,15 @@ fn cut_wires(doc: &mut Document, pins: &[Vec2]) {
     }
 }
 
+/// The numbers at the wires.
+pub fn wire_numbers(doc: &Document) -> impl Iterator<Item = (Id, &Entity)> {
+    doc.iter().filter(|(_, e)| on_layer(doc, e, WIRENO_LAYER) && matches!(e.kind, Kind::Text(_))).map(|(i, e)| (i, &**e))
+}
+
 /// Number every net, top to bottom and left to right. Earlier numbers are replaced.
 pub fn number_wires(doc: &mut Document, start: u32) -> usize {
     let layer = schematic_layer(doc, WIRENO_LAYER);
-    let old: Vec<Id> = doc.iter().filter(|(_, e)| on_layer(doc, e, WIRENO_LAYER) && matches!(e.kind, Kind::Text(_))).map(|(i, _)| i).collect();
+    let old: Vec<Id> = wire_numbers(doc).map(|x| x.0).collect();
     old.into_iter().for_each(|i| doc.remove(i));
     let k = doc.settings().scale;
     let mut labels: Vec<(Vec2, Text)> = vec![];
@@ -162,9 +167,18 @@ fn with_coil(doc: &Document) -> HashSet<String> {
     symbols(doc).filter(|s| s.3.role == Role::Coil).map(|s| s.2.attr(TAG).unwrap_or_default().to_string()).collect()
 }
 
+#[derive(Debug, Default, PartialEq)]
+pub struct Referenced {
+    /// Without those on locked layers.
+    pub coils: usize,
+    /// Devices with contacts and no coil on any sheet.
+    pub orphans: Vec<String>,
+    /// References that should say something else, but are on locked layers.
+    pub locked: usize,
+}
+
 /// Write contact positions at each coil and the coil position at each contact.
-/// Returns (coils, contacts without a coil on any sheet).
-pub fn cross_reference(doc: &mut Document) -> (usize, Vec<String>) {
+pub fn cross_reference(doc: &mut Document) -> Referenced {
     let rungs: Vec<(Vec2, String)> = doc
         .iter()
         .filter(|(_, e)| on_layer(doc, e, RUNG_LAYER))
@@ -194,14 +208,20 @@ pub fn cross_reference(doc: &mut Document) -> (usize, Vec<String>) {
         }
     }
     let known = with_coil(doc);
+    let mut out = Referenced::default();
+    let mut locked = 0;
+    // Whether it could be written.
     let mut set = |id: Id, v: String| {
-        if let Some(Kind::Insert(i)) = doc.get(id).map(|e| e.kind.clone()) {
-            let mut i = i;
-            i.set_attr(XREF, v);
-            doc.set_kind(id, Kind::Insert(i));
+        let Some(e) = doc.get(id) else { return false };
+        let Kind::Insert(mut i) = e.kind.clone() else { return false };
+        if doc.tables().layer(e.props.layer).locked {
+            locked += (i.attr(XREF).unwrap_or_default() != v) as usize;
+            return false;
         }
+        i.set_attr(XREF, v);
+        doc.set_kind(id, Kind::Insert(i));
+        true
     };
-    let (mut coils, mut orphans) = (0, vec![]);
     for (tag, d) in &devices {
         let list = |v: &[(Id, String)]| v.iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join(",");
         let mut s = vec![];
@@ -212,18 +232,18 @@ pub fn cross_reference(doc: &mut Document) -> (usize, Vec<String>) {
             s.push(format!("b:{}", list(&d.b)));
         }
         for (id, _) in &d.coils {
-            coils += 1;
-            set(*id, s.join(" "));
+            out.coils += set(*id, s.join(" ")) as usize;
         }
         let home = if d.coils.is_empty() { String::new() } else { format!("({})", list(&d.coils)) };
         for (id, _) in d.a.iter().chain(&d.b) {
             set(*id, home.clone());
         }
         if d.needs_coil && !known.contains(tag) {
-            orphans.push(tag.clone());
+            out.orphans.push(tag.clone());
         }
     }
-    (coils, orphans)
+    out.locked = locked;
+    out
 }
 
 #[derive(Debug, PartialEq)]
@@ -396,7 +416,7 @@ mod tests {
     #[test]
     fn cross_reference_and_parts() {
         let mut d = circuit();
-        assert_eq!(cross_reference(&mut d), (1, vec![]));
+        assert_eq!(cross_reference(&mut d), Referenced { coils: 1, ..Referenced::default() });
         let x: Vec<String> = d
             .iter()
             .filter_map(|(_, e)| if let Kind::Insert(i) = &e.kind { i.attr(XREF).map(String::from) } else { None })

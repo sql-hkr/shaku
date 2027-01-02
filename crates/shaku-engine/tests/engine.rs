@@ -1768,3 +1768,144 @@ fn the_unit_changes_what_numbers_mean() {
     // There 4 is a way to show lengths, so it may not change the drawing here.
     assert!(Session::default().script("-UNITS 4").is_err());
 }
+
+// ---- locked layers: nothing on them changes, whatever is run with whatever answers ----
+
+/// One of everything. All that has a name is called X, so that the same answer finds it.
+const MANY: &str = "LAYER M X
+MLINE S 100 0,0 1000,0 1000,800
+LINE 0,2000 1000,2000
+LINE 500,1800 500,2200
+LINE 600,2000 1000,2000
+LINE 1000,2100 1600,2100
+LINE 1500,1800 1500,2050
+ARC 2000,2000 2100,2100 2200,2000
+CIRCLE 3000,2000 200
+RECTANG 4000,1800 4400,2200
+RECTANG 4400,1800 4800,2200
+HATCH 4100,2000
+TEXT 5000,2000 50 0 \"one X\"
+CHPROP L _ C 1
+TEXT 5000,1900 50 0 \"two 2\"
+DIMLINEAR 0,2000 1000,2000 500,2500
+DIMLINEAR 0,2000 1000,2000 500,2540
+CIRCLE 6000,2000 50
+BLOCK X 6000,2000 L _
+INSERT X 6000,2000 1 1 0
+INSERT X 6300,2050 1 1 0
+LINE 6400,2000 6500,2000
+BLOCK 5 6400,2000 L _
+MLINE S 100 7400,2600 9000,2600
+MLINE S 100 7700,2600 7700,3500
+LINE 0,2000 1000,2000
+SYMBOL SEQ_PB_A T PB1 7000,2000
+SYMBOL SEQ_COIL T MC1 7100,2000
+SYMBOL SEQ_A T MC1 7000,1900
+WIRE 7000,1700 7100,1700 _
+WIRENUM 1
+VIEW W X 0,0 100,100
+LAYERSTATE S X
+LAYOUT N X
+LAYOUT S X
+TEXT 20,20 5 0 \"sheet\"
+LINE 20,30 90,30
+MVIEW S 50 20,50 200,200
+LAYOUT S Model
+COPYCLIP ALL _
+";
+
+/// What may be said next. Nothing of it has to make sense.
+fn words(a: &Ask, d: &Document) -> Vec<String> {
+    let mut v: Vec<String> = a.keys.iter().map(|k| k.0.to_string()).collect();
+    if a.enter || a.default.is_some() {
+        v.push("_".into());
+    }
+    let ids = || d.iter().filter(|(_, e)| (a.filter)(e)).map(|(i, _)| format!("#{i}"));
+    match a.want {
+        Want::Point => {
+            v.extend(["4250,2050", "0,1900", "7050,1700", "500,0", "8000,3000"].map(String::from));
+            v.extend(ids().take(if a.object { 2 } else { 0 }));
+        }
+        Want::Pick => v.extend(ids().step_by((ids().count() / 8).max(1))),
+        Want::Select => v.extend(["ALL _".into(), "L _".into(), format!("{} _", ids().next().unwrap_or_default())]),
+        Want::Num | Want::Angle => v.extend(["2", "300"].map(String::from)),
+        Want::Text => v.extend(["X", "new", "5"].map(String::from)),
+        _ => {}
+    }
+    v
+}
+
+/// Commands that change an object on a layer that is locked at the start, or with `all` any object, each with one way to do so.
+fn changing(start: &Session, all: bool) -> std::collections::BTreeMap<&'static str, String> {
+    let held = |d: &Document, e: &Entity| all || d.tables().layer(e.props.layer).locked;
+    let before: Vec<(Space, Id, std::sync::Arc<Entity>)> = start.doc.everywhere().filter(|x| held(&start.doc, x.2)).map(|(s, i, e)| (s, i, e.clone())).collect();
+    assert!(before.len() > 2);
+    let mut out = std::collections::BTreeMap::new();
+    // The history brings back what was, and is not asked about layers.
+    for c in COMMANDS.iter().filter(|c| !matches!(c.name, "UNDO" | "REDO" | "TAKEBACK")) {
+        let mut todo = std::collections::VecDeque::from([String::new()]);
+        let mut left = 400;
+        while let Some(said) = todo.pop_front().filter(|_| left > 0) {
+            left -= 1;
+            let mut s = Session::new(start.doc.snapshot());
+            s.env = start.env.clone();
+            s.start(c);
+            for w in said.split_whitespace() {
+                if w == "_" { s.enter() } else { s.submit(w) }
+            }
+            let next = s.ask().filter(|_| !s.log.iter().any(|l| matches!(l, Line::Error(_))) ).map(|a| words(a, &s.doc));
+            s.cancel();
+            if before.iter().any(|(at, i, e)| s.doc.lookup(*i).is_none_or(|(s, x)| s != *at || x != e)) {
+                out.insert(c.name, said);
+                break;
+            }
+            todo.extend(next.into_iter().flatten().map(|w| format!("{said} {w}")));
+        }
+    }
+    out
+}
+
+#[test]
+fn locked_layers_stay_as_they_are() {
+    // What is about the whole drawing takes what is locked along: its scale and unit, the name of a block,
+    // and a layout that is deleted. Objects do not know of a group, so it is undone for all of them.
+    let whole = ["DWGSCALE", "INSUNITS", "LAYOUT", "RENAME", "UNGROUP"];
+    // All of it, and with a copy on a layer that is not locked. There AGAIN has a polyline that is locked by now.
+    let half = "LAYER N Y\nCOPYTOLAYER ALL _ N Y _\n";
+    let again = "GROUP #3 L _\nPLINE 6000,3000 6100,3000\nLINE 6100,3000 6200,3000\nLAYER S Y\nLINE 6200,3000 6300,3000\nPEDIT 6050,3000 J 6150,3000 _\n";
+    let locked = ["LAYER LO *", "LAYER LO *\nLAYOUT S X", &format!("{half}{again}LAYER LO * U Y"), &format!("LAYOUT S X\n{half}LAYER LO * U Y")];
+    let all: Vec<(&str, bool)> = locked.into_iter().map(|m| (m, false)).chain([("", true), ("LAYOUT S X", true)]).collect();
+    let mut found: Vec<_> = std::thread::scope(|t| {
+        let runs: Vec<_> = all.iter().map(|(more, all)| t.spawn(move || changing(&run(&format!("{MANY}{more}")), *all))).collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    let (sheet, model) = (found.pop().unwrap(), found.pop().unwrap());
+    found.iter_mut().for_each(|f| f.retain(|name, _| !whole.contains(name)));
+    assert!(found.iter().all(|f| f.is_empty()), "{found:?}");
+
+    // The answers do reach what changes objects: of the commands to modify, only these do not.
+    let not: Vec<&str> = COMMANDS.iter().filter(|c| c.group == Group::Modify && !model.contains_key(c.name) && !sheet.contains_key(c.name)).map(|c| c.name).collect();
+    let adds_or_sorts = ["COPY", "OFFSET", "ARRAY", "BLEND", "ARRAYPATH", "NCOPY", "TEXTTOFRONT", "HATCHTOBACK", "OOPS", "DRAWORDER"];
+    assert_eq!(not, adds_or_sorts);
+    assert!(["COILREF", "WIRENUM", "LAYDEL", "DWGSCALE", "MVIEW", "FIND"].iter().all(|n| model.contains_key(n) || sheet.contains_key(n)));
+}
+
+#[test]
+fn what_is_locked_is_told() {
+    let start = "SYMBOL SEQ_COIL T MC1 60,0\nSYMBOL SEQ_A T MC1 20,-40\nWIRE 0,-80 50,-80 _\nWIRENUM 1\nLAYER M A\nLINE 0,9 5,9\nLAYER S 0\n";
+    let refs = |s: &Session| {
+        let of = |e: &Entity| if let Kind::Insert(i) = &e.kind { Some(i.attr("XREF").unwrap_or_default().to_string()) } else { None };
+        s.doc.iter().filter_map(|(_, e)| of(e)).collect::<Vec<_>>()
+    };
+    let mut s = run(&format!("{start}LAYER LO *\nCOILREF"));
+    assert_eq!(refs(&s), ["", ""]);
+    assert!(said(&s, "Updated references of 0 coils") && said(&s, "2 references on locked layers are out of date"));
+    for (line, layer) in [("WIRENUM 7", "WIRENO"), ("LAYDEL N A Y", "A")] {
+        assert!(s.script(line).unwrap_err().contains(&format!("The layer is locked: {layer}")), "{line}");
+    }
+    // What is right already has not been left out.
+    let s = run(&format!("{start}COILREF\nLAYER LO *\nCOILREF"));
+    assert!(refs(&s).iter().all(|r| !r.is_empty()) && !said(&s, "out of date"), "{:?}", refs(&s));
+    // New objects may go onto a locked layer.
+    assert_eq!(run("LAYER LO 0\nLINE 0,0 5,0").doc.len(), 1);
+}

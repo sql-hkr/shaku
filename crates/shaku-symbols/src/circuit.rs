@@ -268,7 +268,7 @@ mod tests {
         // Every pin is on a net, two on the one between PB2 and the branches and so on.
         let pins: usize = nets.iter().map(|n| n.pins.iter().filter(|(i, _)| matches!(&d.get(*i).unwrap().kind, Kind::Insert(x) if &*x.block != "JUNCTION")).count()).sum();
         assert_eq!(pins, 14);
-        assert_eq!(schematic::cross_reference(&mut d.snapshot()), (1, vec![]));
+        assert_eq!(schematic::cross_reference(&mut d.snapshot()), schematic::Referenced { coils: 1, ..Default::default() });
     }
 
     #[test]

@@ -94,6 +94,9 @@ Dependencies go one way only, from top to bottom.
 - A layer is off for the moment and frozen on purpose. Both hide it, but `ALL` takes what is off and leaves what is frozen,
   and the current layer cannot be frozen. One state for both would undo what somebody else has put away.
   As in AutoCAD, making a layer current turns it on. One can still turn it off afterwards, and is told.
+- Nothing on a locked layer changes, and new objects may go onto it. A command that goes through the drawing itself leaves out what is locked and
+  says so, or refuses if half of it would be wrong. What is about the whole drawing takes everything along: its scale and unit, the name of a
+  block, a deleted layout, a group. A test runs all commands on locked drawings, so a new one is checked without anybody thinking of it.
 - Objects lie in *spaces*: the model (0) and one for each layout. All share the ids, the layers, the blocks and one history of undo.
 - `Document` always looks at one space, and `iter`, `get`, `extents` and the settings for scale and sheet mean that one. Commands therefore work on a
   layout without knowing of it. What concerns the whole drawing (deleting layers, PURGE, what MCP reports) uses `everywhere` and `lookup`.

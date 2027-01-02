@@ -204,6 +204,12 @@ impl<'a> Io<'a> {
                 if let Input::Point(p) | Input::Pick(_, p) = i {
                     self.last = Some(*p);
                 }
+                // `AGAIN` has answers from before the layer was locked.
+                if let (Input::Pick(id, _), false) = (i, ask.locked)
+                    && self.doc.get(*id).is_some_and(|e| self.doc.tables().layer(e.props.layer).locked)
+                {
+                    return Err(Stop::Fail(m!("The selected objects are on locked layers")));
+                }
                 if !self.preview {
                     self.asked.push(ask);
                 }
