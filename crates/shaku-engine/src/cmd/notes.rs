@@ -16,36 +16,100 @@ fn pitch(st: &DimStyle) -> f64 {
     st.text_height * 3.0 * st.scale
 }
 
-pub fn dim_baseline(io: &mut Io) -> Res {
-    let mut last = io.env.last_dim.and_then(|i| io.doc.get(i).cloned()).filter(|e| is_linear(e));
-    loop {
-        let Some(e) = &last else {
-            let (i, _) = io.ask(Want::Pick, m!("Select base dimension")).filter(is_linear).locked().still().pick()?;
-            last = io.doc.get(i).cloned();
-            continue;
-        };
-        let Kind::Dimension(d) = &e.kind else { return Ok(()) };
-        let DimKind::Linear { a, b, mut at, angle } = d.kind else { return Ok(()) };
-        let style = d.style.clone();
-        let n = Vec2::polar(angle, 1.0).perp();
-        // Away from what is measured.
-        let step = n * pitch(&style) * if (at - a.mid(b)).dot(n) < 0.0 { -1.0 } else { 1.0 };
-        loop {
-            let ask = io.ask(Want::Point, m!("Specify second extension line origin")).key("S", "Select").base(a).rubber(Rubber::None);
-            match ask.enter().undo().get()? {
-                Input::Point(p) => {
-                    if (p - a).dot(Vec2::polar(angle, 1.0)).abs() < 1e-12 {
-                        continue;
-                    }
-                    at += step;
-                    let id = add_dim(io, Dimension::new(DimKind::Linear { a, b: p, at, angle }, style.clone()));
-                    io.env.last_dim = Some(id);
-                    io.keep();
-                }
-                Input::Key(_) => break last = None,
-                _ => return Ok(()),
-            }
+/// Those that others can go on from.
+fn goes_on(e: &Entity) -> bool {
+    matches!(&e.kind, Kind::Dimension(d) if matches!(d.kind, DimKind::Linear { .. } | DimKind::Angular { .. } | DimKind::Ordinate { .. }))
+}
+
+/// How much nearer `p` is to the extension line at `b` than to the one at `a`.
+fn towards_b(k: &DimKind, p: Vec2) -> f64 {
+    match *k {
+        DimKind::Linear { a, b, angle, .. } => {
+            let off = |q: Vec2| (p - q).dot(Vec2::polar(angle, 1.0)).abs();
+            (off(a) - off(b)) / (1e-12 + a.dist(b))
         }
+        DimKind::Angular { v, a, b, .. } => (p - v).unit().dot((b - v).unit() - (a - v).unit()),
+        _ => 0.0,
+    }
+}
+
+/// The next one from the extension line at `a`, or else at `b`, to `p`, and whether it runs clockwise, which puts `p` at its `a`.
+fn next_dim(k: &DimKind, from_a: bool, p: Vec2, step: f64) -> Option<(DimKind, bool)> {
+    match *k {
+        DimKind::Linear { a, b, at, angle } => {
+            let (u, from) = (Vec2::polar(angle, 1.0), if from_a { a } else { b });
+            // Away from what is measured.
+            let side = if (at - from).dot(u.perp()) < 0.0 { -1.0 } else { 1.0 };
+            ((p - from).dot(u).abs() > 1e-12).then_some((DimKind::Linear { a: from, b: p, at: at + u.perp() * step * side, angle }, false))
+        }
+        DimKind::Angular { v, a, b, at } => {
+            let from = if from_a { a } else { b };
+            let start = (from - v).angle();
+            let turn = geom::norm_angle((p - v).angle() - start);
+            if p.near(v, 1e-9) || turn.min(TAU - turn) < 1e-9 {
+                return None;
+            }
+            // The smaller of the two angles. Files know by `at` which one is meant, so that lies inside.
+            let back = turn > PI + 1e-9;
+            let at = v + Vec2::polar(start + if back { turn - TAU } else { turn } / 2.0, v.dist(at) + step);
+            Some((if back { DimKind::Angular { v, a: p, b: from, at } } else { DimKind::Angular { v, a: from, b: p, at } }, back))
+        }
+        DimKind::Ordinate { base, on, at, y } => {
+            let (d, at) = if y { (p.y - on.y, vec2(at.x, p.y)) } else { (p.x - on.x, vec2(p.x, at.y)) };
+            (d.abs() > 1e-12).then_some((DimKind::Ordinate { base, on: p, at, y }, false))
+        }
+        _ => None,
+    }
+}
+
+pub fn dim_continue(io: &mut Io) -> Res {
+    go_on(io, true)
+}
+pub fn dim_baseline(io: &mut Io) -> Res {
+    go_on(io, false)
+}
+
+/// More dimensions like the last one: in a row, or all from the same extension line.
+fn go_on(io: &mut Io, row: bool) -> Res {
+    let last = io.env.last_dim.filter(|(i, _)| io.doc.get(*i).is_some_and(|e| goes_on(e) && io.doc.is_visible(*i, e)));
+    // The dimension, and whether it goes on from its `a`.
+    let mut from = last.map(|(i, back)| (i, back == row));
+    let mut first = from.is_some();
+    loop {
+        let (id, from_a) = match from {
+            Some(f) => f,
+            None => {
+                let ask = io.ask(Want::Pick, if row { m!("Select continued dimension") } else { m!("Select base dimension") });
+                let Input::Pick(i, p) = ask.filter(goes_on).locked().still().enter().undo().get()? else { return Ok(()) };
+                let Some(Kind::Dimension(d)) = io.doc.get(i).map(|e| &e.kind) else { return Ok(()) };
+                let near = towards_b(&d.kind, p);
+                // In the middle it goes on as if it had not been picked.
+                (i, if near.abs() < 1e-9 { !row } else { near < 0.0 })
+            }
+        };
+        let Some(e) = io.doc.get(id).cloned() else { return Ok(()) };
+        let Kind::Dimension(d) = &e.kind else { return Ok(()) };
+        let (msg, base) = match d.kind {
+            DimKind::Linear { a, b, .. } | DimKind::Angular { a, b, .. } => (m!("Specify second extension line origin"), if from_a { a } else { b }),
+            DimKind::Ordinate { on, .. } => (m!("Specify feature location"), on),
+            _ => return Ok(()),
+        };
+        let ask = io.ask(Want::Point, msg).key("S", "Select").base(base).rubber(Rubber::None).enter().undo();
+        from = match if first { ask.default("S".into()) } else { ask }.get()? {
+            Input::Point(p) => match next_dim(&d.kind, from_a, p, if row { 0.0 } else { pitch(&d.style) }) {
+                Some((kind, back)) => {
+                    let props = Props { layer: e.props.layer, ..io.doc.current_props() };
+                    let new = io.doc.insert(Entity { props, kind: Kind::Dimension(Box::new(Dimension::new(kind, d.style.clone()))) });
+                    io.env.last_dim = Some((new, back));
+                    io.keep();
+                    Some((new, back == row))
+                }
+                None => Some((id, from_a)),
+            },
+            Input::Enter if !first => return Ok(()),
+            _ => None,
+        };
+        first = false;
     }
 }
 
@@ -140,8 +204,7 @@ pub fn quick_dim(io: &mut Io) -> Res {
     for i in 1..feet.len() {
         let (a, at) = if how == "B" { (feet[0], at + step * (i as f64 - 1.0)) } else { (feet[i - 1], at) };
         if how != "O" {
-            let id = add_dim(io, Dimension::new(DimKind::Linear { a, b: feet[i], at, angle }, style.clone()));
-            io.env.last_dim = Some(id);
+            add_dim(io, Dimension::new(DimKind::Linear { a, b: feet[i], at, angle }, style.clone()));
         }
     }
     if how == "O" {

@@ -53,8 +53,8 @@ pub struct Env {
     pub block: String,
     pub sides: u32,
     pub wall: f64,
-    /// Second foot, angle and line of the last linear dimension.
-    pub last_dim: Option<Id>,
+    /// The last dimension, and whether it was drawn clockwise, so that its `a` is the second foot.
+    pub last_dim: Option<(Id, bool)>,
     /// Layers hidden by LAYISO.
     pub isolated: Vec<LayerId>,
     pub clip: Option<std::sync::Arc<cmd::Clip>>,
@@ -1014,6 +1014,12 @@ impl Session {
 
 /// Where an object is taken that was named instead of pointed at.
 fn middle(d: &Document, e: &Entity) -> Vec2 {
+    // Halfway between the extension lines, or the name would choose one of them.
+    if let Kind::Dimension(x) = &e.kind
+        && let Some(p) = x.parts().iter().find_map(|k| if let Kind::Text(t) = k { Some(t.pos) } else { None })
+    {
+        return p;
+    }
     e.kind.curves().first().map_or(d.bbox_of(&e.kind).center(), |c| c.point(0.5))
 }
 

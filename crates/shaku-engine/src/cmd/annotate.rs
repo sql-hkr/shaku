@@ -198,7 +198,21 @@ pub fn edit_text(io: &mut Io) -> Res {
 }
 
 pub fn add_dim(io: &mut Io, d: Dimension) -> Id {
-    io.doc.add(Kind::Dimension(Box::new(d)))
+    let id = io.doc.add(Kind::Dimension(Box::new(d)));
+    io.env.last_dim = Some((id, false));
+    id
+}
+
+/// The angle between two lines, in the order they were given.
+fn add_angle(io: &mut Io, l: (Vec2, Vec2), k: (Vec2, Vec2), at: Vec2, text: Option<String>) -> Res {
+    let kind = DimKind::between_lines(l, k, at).ok_or(Stop::Fail(m!("The objects do not meet")))?;
+    let style = io.doc.settings().dim_style();
+    let id = add_dim(io, Dimension { text, ..Dimension::new(kind, style) });
+    if let DimKind::Angular { v, a, .. } = kind {
+        let off = |(p, q): (Vec2, Vec2)| (q - p).unit().cross((a - v).unit()).abs();
+        io.env.last_dim = Some((id, off(k) < off(l)));
+    }
+    Ok(())
 }
 
 fn feet(io: &mut Io) -> Res<(Vec2, Vec2)> {
@@ -227,7 +241,7 @@ fn linear(io: &mut Io, a: Vec2, b: Vec2) -> Res {
                 if d.measurement() < 1e-12 {
                     return Err(Stop::Fail(m!("The size must not be zero")));
                 }
-                io.env.last_dim = Some(add_dim(io, d));
+                add_dim(io, d);
                 return Ok(());
             }
             Input::Key("T") => text = own_text(io)?,
@@ -257,7 +271,7 @@ pub fn dim_aligned(io: &mut Io) -> Res {
     let (a, b) = feet(io)?;
     let (at, text) = place(io, || m!("Specify dimension line location"))?;
     let style = io.doc.settings().dim_style();
-    io.env.last_dim = Some(add_dim(io, Dimension { text, ..Dimension::aligned(a, b, at, style) }));
+    add_dim(io, Dimension { text, ..Dimension::aligned(a, b, at, style) });
     Ok(())
 }
 
@@ -281,7 +295,7 @@ pub fn dim(io: &mut Io) -> Res {
                 _ => return Err(Stop::Fail(m!("Select lines, arcs or circles"))),
             },
             Input::Key("A") => dim_angular(io)?,
-            Input::Key(_) => return dim_continue(io),
+            Input::Key(_) => return super::notes::dim_continue(io),
             _ => return Ok(()),
         }
         io.keep();
@@ -303,10 +317,7 @@ fn dim_line(io: &mut Io, a: Vec2, b: Vec2) -> Res {
             Input::Pick(i, p) => match near_curve(io, i, p) {
                 Some(Curve::Line { a: c, b: d }) if (b - a).unit().cross((d - c).unit()).abs() > 1e-6 => {
                     let at = io.ask(Want::Point, m!("Specify dimension line location")).rubber(Rubber::None).point()?;
-                    let kind = DimKind::between_lines((a, b), (c, d), at).ok_or(Stop::Fail(m!("The objects do not meet")))?;
-                    let style = io.doc.settings().dim_style();
-                    add_dim(io, Dimension { text, ..Dimension::new(kind, style) });
-                    return Ok(());
+                    return add_angle(io, (a, b), (c, d), at, text);
                 }
                 _ => break p,
             },
@@ -322,7 +333,7 @@ fn dim_line(io: &mut Io, a: Vec2, b: Vec2) -> Res {
     } else {
         Dimension::new(DimKind::Linear { a, b, at, angle: side(x, at) }, style)
     };
-    io.env.last_dim = Some(add_dim(io, Dimension { text, ..d }));
+    add_dim(io, Dimension { text, ..d });
     Ok(())
 }
 
@@ -346,38 +357,6 @@ fn round_dim(io: &mut Io, c: Vec2, r: f64, mut full: bool) -> Res {
     let kind = if full { DimKind::Diameter { c, on, at } } else { DimKind::Radius { c, on, at } };
     add_dim(io, Dimension { text, ..Dimension::new(kind, style) });
     Ok(())
-}
-
-pub fn dim_continue(io: &mut Io) -> Res {
-    let last = io.env.last_dim.and_then(|i| io.doc.get(i).cloned());
-    let last = match last {
-        Some(e) => e,
-        None => {
-            let linear = |e: &Entity| matches!(&e.kind, Kind::Dimension(d) if matches!(d.kind, DimKind::Linear { .. }));
-            let (i, _) = io.ask(Want::Pick, m!("Select linear dimension")).filter(linear).locked().still().pick()?;
-            io.doc.get(i).cloned().ok_or(Stop::Fail(m!("Nothing selected")))?
-        }
-    };
-    let Kind::Dimension(d) = &last.kind else { return Err(Stop::Fail(m!("Nothing selected"))) };
-    let DimKind::Linear { b, at, angle, .. } = d.kind else { return Err(Stop::Fail(m!("Select linear dimension"))) };
-    let style = d.style.clone();
-    let mut from = b;
-    loop {
-        match io.ask(Want::Point, m!("Specify next extension line origin")).base(from).rubber(Rubber::None).enter().undo().get()? {
-            Input::Point(p) => {
-                // Go on in the direction of the first dimension.
-                let u = Vec2::polar(angle, 1.0);
-                if (p - from).dot(u).abs() < 1e-12 {
-                    continue;
-                }
-                let id = add_dim(io, Dimension::new(DimKind::Linear { a: from, b: p, at, angle }, style.clone()));
-                io.env.last_dim = Some(id);
-                from = p;
-                io.keep();
-            }
-            _ => return Ok(()),
-        }
-    }
 }
 
 pub fn pick_circle(io: &mut Io) -> Res<(Vec2, f64, Vec2)> {
@@ -419,10 +398,7 @@ pub fn dim_angular(io: &mut Io) -> Res {
     let l = side(m!("Select first line"))?;
     let k = side(m!("Select second line"))?;
     let at = io.ask(Want::Point, m!("Specify dimension line location")).rubber(Rubber::None).point()?;
-    let style = io.doc.settings().dim_style();
-    let kind = DimKind::between_lines(l, k, at).ok_or(Stop::Fail(m!("The objects do not meet")))?;
-    add_dim(io, Dimension::new(kind, style));
-    Ok(())
+    add_angle(io, l, k, at, None)
 }
 
 pub fn leader(io: &mut Io) -> Res {

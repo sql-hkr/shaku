@@ -295,6 +295,12 @@ Ordinary snaps come first, and ortho mode is combined by taking the intersection
   works everywhere a point is asked for, and running commands again is not affected.
 - Where several objects lie, `Session::next_under` goes on to the next one. Highlighting and clicking ask the same function, so a click takes what is lit up.
 
+### Going on from a dimension (`DIMCONTINUE`, `DIMBASELINE`)
+
+- They start from the last dimension, whatever its kind. After a radius, or if the last one is gone or hidden, they ask: going on from an older one would draw in a place nobody looks at.
+- An angle is kept counter-clockwise and does not know which line was given first. `Env::last_dim` remembers it, so that one drawn clockwise goes on clockwise.
+- Enter at the first question chooses another dimension, as in AutoCAD. After that it ends the command, so that in scripts one `_` is enough.
+
 ### Joining walls (shaku-core `walls`)
 
 The lines inside the area are taken as the outlines of walls. Where walls meet, lines that run inside them are removed and the rest is joined again.

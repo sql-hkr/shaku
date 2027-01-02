@@ -232,7 +232,7 @@ pub static COMMANDS: &[Command] = &[
     c("DIM", &["寸法", "自動寸法", "寸法記入"], Annotate, "Dimension", "p1 p2 position | #line position | #line #line position | #circle [R|D] position …", annotate::dim),
     c("DIMLINEAR", &["DLI", "長さ寸法", "長さ寸法記入"], Annotate, "Linear dimension", "p1 p2 [T \"text\"] [H|V|R angle] position", annotate::dim_linear),
     c("DIMALIGNED", &["DAL", "平行寸法", "平行寸法記入"], Annotate, "Aligned dimension", "p1 p2 [T \"text\"] position", annotate::dim_aligned),
-    c("DIMCONTINUE", &["DCO", "直列寸法", "直列寸法記入"], Annotate, "Continue dimension", "point …", annotate::dim_continue),
+    c("DIMCONTINUE", &["DCO", "直列寸法", "直列寸法記入"], Annotate, "Continue dimension", "point …", notes::dim_continue),
     c("DIMRADIUS", &["DRA", "半径寸法", "半径寸法記入"], Annotate, "Radius dimension", "pick [T \"text\"] position", annotate::dim_radius),
     c("DIMDIAMETER", &["DDI", "直径寸法", "直径寸法記入"], Annotate, "Diameter dimension", "pick [T \"text\"] position", annotate::dim_diameter),
     c("DIMANGULAR", &["DAN", "角度寸法", "角度寸法記入"], Annotate, "Angular dimension", "pick_line pick_line position", annotate::dim_angular),
