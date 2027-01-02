@@ -301,6 +301,12 @@ Ordinary snaps come first, and ortho mode is combined by taking the intersection
 - An angle is kept counter-clockwise and does not know which line was given first. `Env::last_dim` remembers it, so that one drawn clockwise goes on clockwise.
 - Enter at the first question chooses another dimension, as in AutoCAD. After that it ends the command, so that in scripts one `_` is enough.
 
+### Joining lines and arcs (`JOIN`)
+
+- What touches is put together first, and a gap is bridged only between what is then a plain line or arc. So a piece with a corner never grows over a gap nobody meant.
+- A gap between arcs is closed counter-clockwise from the first one, as in AutoCAD. Arcs that touch or lie over one another have no gap, so their order does not matter.
+- Ends may be apart by a distance that grows with the view, but two lines count as one straight line only within 1e-6, or the two sides of a thin wall would become one.
+
 ### Joining walls (shaku-core `walls`)
 
 The lines inside the area are taken as the outlines of walls. Where walls meet, lines that run inside them are removed and the rest is joined again.

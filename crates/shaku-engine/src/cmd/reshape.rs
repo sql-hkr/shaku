@@ -90,7 +90,7 @@ pub fn pedit(io: &mut Io) -> Res {
             }
             "S" => {
                 let pts: Vec<Vec2> = l.verts.iter().map(|v| v.p).collect();
-                let s = Spline::through(&pts, l.closed).ok_or(Stop::Fail(m!("At least three points are needed")))?;
+                let s = Spline::controlled(&pts, l.closed).filter(|_| pts.len() > 2).ok_or(Stop::Fail(m!("At least three points are needed")))?;
                 io.doc.set_kind(id, Kind::Spline(s));
                 return Ok(());
             }
@@ -114,14 +114,16 @@ fn vertex(io: &mut Io, l: &mut Polyline) -> Res {
     let p = io.ask(Want::Point, m!("Specify the vertex")).rubber(Rubber::None).point()?;
     let i = (0..l.verts.len()).min_by(|a, b| l.verts[*a].p.dist(p).total_cmp(&l.verts[*b].p.dist(p))).unwrap_or(0);
     let from = l.verts[i].p;
-    let ask = io.ask(Want::Key, m!("Vertex at {}", input::fmt_point(from))).key("M", "Move").key("I", "Insert").key("R", "Remove").key("S", "Straighten");
-    match ask.default("M".into()).get()? {
+    let ask = io.ask(Want::Key, m!("Vertex at {}", input::fmt_point(from))).key("M", "Move").key("I", "Insert").key("D", "Delete").key("S", "Straighten");
+    // R is Regen in AutoCAD: always up to date here, and it must not take anything away.
+    match ask.quiet(&["R"]).default("M".into()).get()? {
+        Input::Key("R") => {}
         Input::Key("I") => {
             let q = io.point_from(m!("Specify location for new vertex"), from)?;
             l.verts[i].bulge = 0.0;
             l.verts.insert(i + 1, q.into());
         }
-        Input::Key("R") => {
+        Input::Key("D") => {
             if l.verts.len() < 3 {
                 return Err(Stop::Fail(m!("A polyline needs two vertices")));
             }

@@ -333,7 +333,8 @@ fn corner(io: &mut Io, first: (Id, Vec2), d1: f64, d2: Option<f64>) -> Res {
     io.doc.set_kind(i, c.first);
     io.doc.set_kind(j, c.second);
     if let Some(kind) = c.joint {
-        io.doc.insert(Entity { props: a.props.clone(), kind });
+        let props = if a.props.layer == b.props.layer { a.props.clone() } else { io.doc.current_props() };
+        io.doc.insert(Entity { props, kind });
     }
     Ok(())
 }

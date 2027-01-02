@@ -3,7 +3,7 @@ use crate::curve::{Curve, on_sweep};
 use crate::document::Document;
 use crate::entity::*;
 use crate::geom::*;
-use std::f64::consts::PI;
+use std::f64::consts::{PI, TAU};
 
 /// Shapes that consist of curves joined end to end.
 fn path(k: &Kind) -> Option<(Vec<Curve>, bool)> {
@@ -571,9 +571,82 @@ pub fn explode(doc: &Document, e: &Entity) -> Option<Vec<Entity>> {
     }
 }
 
-/// Chain lines, arcs and open polylines whose ends touch into polylines.
+/// Lines on one straight line become one line and arcs of one circle one arc or the circle, also over gaps.
+/// Other lines, arcs and open polylines whose ends touch become polylines.
 /// Returns the used input indices with each result.
 pub fn join(kinds: &[Kind], tol: f64) -> Vec<(Vec<usize>, Kind)> {
+    let mut out = vec![];
+    // What touches comes first: a gap is bridged only where no corner hangs on the line.
+    let mut plain: Vec<(Vec<usize>, Kind)> = vec![];
+    for (used, chain) in chains(kinds, tol) {
+        let first = Some(kinds[used[0]].clone()).filter(|k| matches!(k, Kind::Line { .. } | Kind::Arc { .. }));
+        match first.and_then(|k| used[1..].iter().try_fold(k, |k, i| as_one(&k, &kinds[*i], tol, false))) {
+            Some(k) => plain.push((used, k)),
+            None if used.len() > 1 => {
+                let closed = chain[0].start().near(chain[chain.len() - 1].end(), tol);
+                out.extend(from_path(chain, closed, &Kind::Polyline(Polyline::default())).map(|k| (used, k)));
+            }
+            None => {}
+        }
+    }
+    // Arcs over one another before those apart, which are reached counter-clockwise from the first.
+    for gaps in [false, true] {
+        let mut i = 0;
+        while i < plain.len() {
+            while let Some((j, k)) = (i + 1..plain.len()).find_map(|j| Some((j, as_one(&plain[i].1, &plain[j].1, tol, gaps)?))) {
+                let more = plain.remove(j).0;
+                plain[i].0.extend(more);
+                plain[i].1 = k;
+            }
+            i += 1;
+        }
+    }
+    out.extend(plain.into_iter().filter(|p| p.0.len() > 1));
+    out
+}
+
+/// One line for two on a straight line, one arc or a circle for two arcs of a circle. Arcs apart only with `gaps`.
+fn as_one(a: &Kind, b: &Kind, tol: f64, gaps: bool) -> Option<Kind> {
+    // `tol` is for ends and grows with the view. Parallel lines next to each other must stay two.
+    const SAME: f64 = 1e-6;
+    match (a, b) {
+        (Kind::Line { a: p, b: q }, Kind::Line { a: r, b: s }) => {
+            let ((o, e), (m, n)) = if p.dist(*q) >= r.dist(*s) { ((*p, *q), (*r, *s)) } else { ((*r, *s), (*p, *q)) };
+            let w = (e - o).unit();
+            if o.near(e, SAME) || w.cross(m - o).abs() > SAME || w.cross(n - o).abs() > SAME {
+                return None;
+            }
+            let w = if (*q - *p).dot(w) < 0.0 { -w } else { w };
+            let ends = [*p, *q, *r, *s];
+            let along = |x: &&Vec2, y: &&Vec2| (**x - o).dot(w).total_cmp(&(**y - o).dot(w));
+            Some(Kind::Line { a: *ends.iter().min_by(along)?, b: *ends.iter().max_by(along)? })
+        }
+        (Kind::Arc { c, r, start, sweep }, Kind::Arc { c: c2, r: r2, start: s2, sweep: w2 }) => {
+            if !c.near(*c2, SAME) || (r - r2).abs() > SAME {
+                return None;
+            }
+            let tol = tol / r;
+            // From the start of one arc to that of the other, on either side.
+            let ahead = norm_angle(s2 - start + tol) - tol;
+            let behind = norm_angle(start - s2 + tol) - tol;
+            let (start, sweep) = if ahead <= sweep + tol {
+                // Lying over both ends of the first, it closes the circle.
+                (*start, sweep.max(ahead + w2))
+            } else if behind <= w2 + tol {
+                (*s2, w2.max(behind + sweep))
+            } else if gaps {
+                (*start, ahead + w2)
+            } else {
+                return None;
+            };
+            Some(if sweep >= TAU - tol { Kind::Circle { c: *c, r: *r } } else { Kind::Arc { c: *c, r: *r, start: norm_angle(start), sweep } })
+        }
+        _ => None,
+    }
+}
+
+/// Curves of lines, arcs and open polylines in a row, each where the one before ends.
+fn chains(kinds: &[Kind], tol: f64) -> Vec<(Vec<usize>, Vec<Curve>)> {
     let mut parts: Vec<(usize, Vec<Curve>)> = kinds
         .iter()
         .enumerate()
@@ -609,13 +682,7 @@ pub fn join(kinds: &[Kind], tol: f64) -> Vec<(Vec<usize>, Kind)> {
                 chain.splice(0..0, rev(&c));
             }
         }
-        if used.len() > 1 {
-            let closed = chain[0].start().near(chain[chain.len() - 1].end(), tol);
-            let like = Kind::Polyline(Polyline::default());
-            if let Some(k) = from_path(chain, closed, &like) {
-                out.push((used, k));
-            }
-        }
+        out.push((used, chain));
     }
     out
 }
@@ -697,7 +764,6 @@ pub fn faces(c: &Curve, p: Vec2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::f64::consts::TAU;
 
     fn ln(x0: f64, y0: f64, x1: f64, y1: f64) -> Kind {
         Kind::Line { a: vec2(x0, y0), b: vec2(x1, y1) }
@@ -790,6 +856,37 @@ mod tests {
         let c = Kind::Circle { c: Vec2::ZERO, r: 1.0 };
         let b = break_at(&c, vec2(1., 0.), vec2(0., 1.)).unwrap();
         assert!((len(&b[0]) - TAU * 0.75).abs() < 1e-9);
+    }
+
+    #[test]
+    fn join_to_the_plainest_object() {
+        // In the direction of the first, whatever the order.
+        assert_eq!(join(&[ln(9., 0., 7., 0.), ln(0., 0., 5., 0.)], 1e-6), vec![(vec![0, 1], ln(9., 0., 0., 0.))]);
+        assert_eq!(join(&[ln(0., 0., 5., 0.), ln(5., 0., 9., 0.), ln(4., 0., 6., 0.)], 1e-6)[0].1, ln(0., 0., 9., 0.));
+        // Side by side, even when the view is so far out that their ends seem to touch.
+        assert!(join(&[ln(0., 0., 5., 0.), ln(7., 0.5, 9., 0.5)], 1.0).is_empty());
+        // A corner keeps what it holds, and no gap is bridged to it.
+        let j = join(&[ln(0., 0., 5., 0.), ln(7., 0., 9., 0.), ln(9., 0., 9., 5.)], 1e-6);
+        assert!(j.len() == 1 && j[0].0 == [1, 2] && matches!(j[0].1, Kind::Polyline(_)), "{j:?}");
+
+        let arc = |from: f64, to: f64| Kind::Arc { c: Vec2::ZERO, r: 10.0, start: from.to_radians(), sweep: (to - from).to_radians() };
+        let one = |k: &[Kind]| {
+            let j = join(k, 1e-6);
+            assert_eq!(j.len(), 1, "{j:?}");
+            match j[0].1 {
+                Kind::Arc { start, sweep, .. } => (start.to_degrees().round(), sweep.to_degrees().round()),
+                Kind::Circle { .. } => (0.0, 360.0),
+                _ => panic!("{j:?}"),
+            }
+        };
+        assert_eq!(one(&[arc(0., 90.), arc(90., 180.)]), (0., 180.));
+        // Counter-clockwise from the first over the gap.
+        assert_eq!(one(&[arc(0., 90.), arc(180., 270.)]), (0., 270.));
+        assert_eq!(one(&[arc(180., 270.), arc(0., 90.)]), (180., 270.));
+        // Those that touch or lie over each other have no gap to go round.
+        assert_eq!(one(&[arc(90., 180.), arc(0., 90.)]), (0., 180.));
+        assert_eq!(one(&[arc(90., 180.), arc(45., 135.)]), (45., 135.));
+        assert_eq!(one(&[arc(0., 90.), arc(270., 360.), arc(90., 180.), arc(180., 270.)]), (0., 360.));
     }
 
     #[test]
