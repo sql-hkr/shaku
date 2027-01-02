@@ -121,9 +121,7 @@ fn load_to_save(p: &str) -> Result<(shaku_core::Document, Option<Loss>), String>
     if let Some(k) = r.unit_scale {
         eprintln!("{p}: {}", m!("Converted to millimetres (factor {})", k));
     }
-    if !r.is_clean() {
-        eprintln!("{p}: {}", m!("Not carried over: {}", files::skipped(&r)));
-    }
+    files::warnings(&r).iter().for_each(|m| eprintln!("{p}: {m}"));
     Ok((d, Loss::of(Path::new(p), &r)))
 }
 

@@ -60,6 +60,8 @@ pub struct Report {
     pub skipped: BTreeMap<String, usize>,
     /// Factor applied to convert the file's unit to millimetres, if not 1.
     pub unit_scale: Option<f64>,
+    /// Version of a JWW file, such as 420 for 4.20, if no real file of it was ever read here.
+    pub untried: Option<u32>,
 }
 
 /// Skipped where the mark for the end of a file is missing. Most likely it was cut off, and an unknown part is gone.

@@ -43,6 +43,9 @@ fn colorref(c: u32) -> Rgb {
     Rgb(c as u8, (c >> 8) as u8, (c >> 16) as u8)
 }
 
+/// Versions of which real files were read. The layout depends on the version, and the others come from the description alone.
+const TRIED: [u32; 2] = [600, 700];
+
 pub fn read(data: &[u8]) -> R<(Document, Report)> {
     let mut r = Reader::new(data);
     r.skip(8)?;
@@ -50,6 +53,15 @@ pub fn read(data: &[u8]) -> R<(Document, Report)> {
     if !(200..=2000).contains(&version) {
         return Err(Error::Format(format!("JWW: unsupported version {version}")));
     }
+    let untried = Some(version).filter(|v| !TRIED.contains(v));
+    match (read_as(version, r), untried) {
+        (Ok((doc, report)), _) => Ok((doc, Report { untried, ..report })),
+        (Err(e), Some(v)) => Err(Error::Format(format!("{e} (version {}.{:02}, which has not been tried)", v / 100, v % 100))),
+        (e, None) => e,
+    }
+}
+
+fn read_as(version: u32, mut r: Reader) -> R<(Document, Report)> {
     let _memo = r.string()?;
     let paper = r.u32()?;
     let write_group = r.u32()? as usize & 15;

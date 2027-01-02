@@ -106,6 +106,7 @@ fn real_files() {
         }
         let (d, report) = shaku_io::load(&f.path()).unwrap_or_else(|e| panic!("{:?}: {e}", f.path()));
         assert!(!d.is_empty() && !d.extents().is_empty());
+        assert_eq!(report.untried, None, "{:?}", f.path());
         // Writing and reading again keeps every entity in place.
         let (r, _) = load_bytes(&save_bytes(&d, Format::Jww).unwrap(), None).unwrap();
         assert_eq!(counts(&d), counts(&r), "{:?}", f.path());
@@ -217,6 +218,29 @@ fn pictures_come_back_unchanged() {
         let (n, _) = load_bytes(&save_bytes(&r, Format::Shaku).unwrap(), None).unwrap();
         assert_eq!(save_bytes(&n, Format::Jww).unwrap(), bytes);
     }
+}
+
+#[test]
+fn a_version_nobody_tried_is_reported() {
+    for f in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../drawings")).unwrap().flatten() {
+        if f.path().extension().is_some_and(|e| e == "jww") {
+            assert_eq!(shaku_io::load(&f.path()).unwrap().1.untried, None, "{:?}", f.path());
+        }
+    }
+    let mut d = Document::new();
+    d.add(Kind::Line { a: Vec2::ZERO, b: vec2(10., 0.) });
+    let as_version = |v: u32| {
+        let mut b = save_bytes(&d, Format::Jww).unwrap();
+        b[8..12].copy_from_slice(&v.to_le_bytes());
+        load_bytes(&b, None)
+    };
+    for (v, untried) in [(600, None), (1999, Some(1999))] {
+        let (d, r) = as_version(v).unwrap();
+        assert_eq!((d.len(), r.untried), (1, untried));
+    }
+    // The layout of 3.51 is another one, and the error says what may be the reason.
+    let e = as_version(351).err().unwrap().to_string();
+    assert!(e.contains("version 3.51"), "{e}");
 }
 
 #[test]
