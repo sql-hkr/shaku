@@ -58,6 +58,8 @@ pub struct Ask {
     pub quiet: &'static [&'static str],
     pub default: Option<String>,
     pub enter: bool,
+    /// Enter does something here instead of ending it, so the end of a line in a script does not count as one.
+    pub aloud: bool,
     pub undo: bool,
     pub base: Option<Vec2>,
     pub rubber: Rubber,
@@ -127,6 +129,7 @@ impl<'a> Io<'a> {
             quiet: &[],
             default: None,
             enter: false,
+            aloud: false,
             undo: false,
             base: None,
             rubber: Rubber::Line,
@@ -163,6 +166,15 @@ impl<'a> Io<'a> {
     }
     pub fn point_from(&mut self, msg: Msg, base: Vec2) -> Res<Vec2> {
         self.ask(Want::Point, msg).base(base).point()
+    }
+    /// Where things go from `base`. As in AutoCAD, Enter takes the base point itself for the displacement.
+    pub fn target<'i>(&'i mut self, base: Vec2) -> Asking<'i, 'a> {
+        let mut a = self.ask(Want::Point, m!("Specify target point (Enter: by the coordinates of the base point)")).base(base).enter();
+        a.ask.aloud = true;
+        a
+    }
+    pub fn displacement(&mut self, base: Vec2) -> Res<Vec2> {
+        Ok(if let Input::Point(p) = self.target(base).get()? { p - base } else { base })
     }
     pub fn num(&mut self, msg: Msg, default: f64) -> Res<f64> {
         self.ask(Want::Num, msg).default(input::fmt(default)).num(default)

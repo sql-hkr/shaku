@@ -306,6 +306,7 @@ impl Session {
             object: false,
             default: None,
             enter: false,
+            aloud: false,
             undo: false,
             base: None,
             rubber: Rubber::None,

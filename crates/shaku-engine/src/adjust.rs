@@ -50,6 +50,8 @@ impl Done {
     pub fn again(&self) -> Option<Again> {
         let on_objects = self.inputs.iter().any(|i| matches!(i, Input::Ids(_)));
         let given = |i: usize| match self.inputs[i] {
+            // The base point may move with other objects, and the displacement must not.
+            Input::Enter if self.asks.get(i).is_some_and(|a| a.aloud) => self.asks[i].base.map_or(Input::Enter, |b| Input::Point(b * 2.0)),
             Input::Enter => self.value(i).and_then(|v| self.input(i, v)).unwrap_or(Input::Enter),
             ref v => v.clone(),
         };

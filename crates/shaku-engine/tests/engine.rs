@@ -278,6 +278,51 @@ fn preselection_and_tracking() {
 }
 
 #[test]
+fn displacements_and_arrays_as_in_autocad() {
+    let centres = |t: &str| {
+        let c = |k: &Kind| if let Kind::Circle { c, .. } = k { Some(*c) } else { None };
+        kinds(&run(t)).iter().filter_map(c).collect::<Vec<_>>()
+    };
+    let same = |t: &str, want: &[(f64, f64)]| {
+        let c = centres(t);
+        assert!(c.len() == want.len() && want.iter().all(|w| c.iter().any(|c| c.near(vec2(w.0, w.1), 1e-9))), "{t}: {c:?}");
+    };
+    let wrong = |t: &str| Session::default().script(t).unwrap_err();
+
+    // Enter at the target: the base point is the way to go.
+    same("CIRCLE 0,0 1\nCOPY #1 _ 2,3 _", &[(0., 0.), (2., 3.)]);
+    same("CIRCLE 1,1 1\nMOVE #1 _ 2,3 _", &[(3., 4.)]);
+    same("CIRCLE 1,1 1\nCOPY #1 _ 0,0 2,3 4,0 _", &[(1., 1.), (3., 4.), (5., 1.)]);
+    same("CIRCLE 1,1 1\nBLOCK b 0,0 #1 _\nINSERT b 10,0 1 1 0\nNCOPY 12,1 _ 2,3 _", &[(13., 4.)]);
+    assert_eq!(run("RECTANG 0,0 10,10\nSTRETCH 5,-5 15,15 5,0 _").doc.extents().max, vec2(15., 10.));
+    // A script that only leaves the target out has made a mistake.
+    for c in ["COPY", "MOVE"] {
+        assert!(wrong(&format!("CIRCLE 0,0 1\n{c} #1 _ 2,3")).contains("Incomplete"));
+    }
+    assert!(wrong("CIRCLE 0,0 1\nCOPY #1 _ 0,0 _").contains("on one another"));
+    // Once more on another object it goes the same way, although the base point lay on the first.
+    same("CIRCLE 2,3 1\nCIRCLE 50,50 1\nMOVE #1 _ 2,3 _\nAGAIN #2 _", &[(4., 6.), (52., 53.)]);
+
+    // Two points are a cell: 20 to the right and 10 up, or down.
+    same("CIRCLE 0,0 1\nARRAY #1 _ R 2 2 0,0 20,10", &[(0., 0.), (20., 0.), (0., 10.), (20., 10.)]);
+    same("CIRCLE 0,0 1\nARRAY #1 _ R 2 2 5,5 25,-5", &[(0., 0.), (20., 0.), (0., -10.), (20., -10.)]);
+    assert!(wrong("CIRCLE 0,0 1\nARRAY #1 _ R 2 2 0 10").contains("on one another"));
+
+    // The angle between the items: for a given number, and as many as fit.
+    same("CIRCLE 5,0 1\nARRAY #1 _ P 0,0 3 0 90 Y", &[(5., 0.), (0., 5.), (-5., 0.)]);
+    same("CIRCLE 5,0 1\nARRAY #1 _ P 0,0 _ 360 90 Y", &[(5., 0.), (0., 5.), (-5., 0.), (0., -5.)]);
+    same("CIRCLE 5,0 1\nARRAY #1 _ P 0,0 _ -180 90 Y", &[(5., 0.), (0., -5.), (-5., 0.)]);
+    for (t, why) in [("4 0 0", "on one another"), ("5 0 90", "on one another"), ("3 720", "on one another"), ("_ 80 90", "No copy"), ("_ 0 90", "No copy")] {
+        assert!(wrong(&format!("CIRCLE 5,0 1\nARRAY #1 _ P 0,0 {t} Y")).contains(why), "{t}");
+    }
+
+    // Not turned, the start of a line goes round and not its middle, or else the base point.
+    let second = |t: &str| kinds(&run(t))[1].clone();
+    assert!(matches!(second("LINE 5,0 9,0\nARRAY #1 _ P 0,0 4 360 N"), Kind::Line { a, b } if at(a, 0., 5.) && at(b, 4., 5.)));
+    assert!(matches!(second("LINE 5,0 9,0\nARRAY #1 _ P B 9,0 0,0 4 360 N"), Kind::Line { a, b } if at(a, -4., 9.) && at(b, 0., 9.)));
+}
+
+#[test]
 fn a_typed_snap_is_taken_or_refused() {
     let last = |t: &str| if let Some(Kind::Line { a, b }) = kinds(&run(t)).pop() { (a, b) } else { panic!("{t}") };
     assert!(last("LINE 0,0 10,0 _\nLINE 20,20 END 9,0.5 _").1.near(vec2(10., 0.), 1e-9));

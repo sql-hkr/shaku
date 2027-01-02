@@ -278,7 +278,7 @@ impl Session {
         }
         for _ in 0..20 {
             match self.ask() {
-                Some(a) if a.enter || a.want == Want::Select => self.enter(),
+                Some(a) if a.enter && !a.aloud || a.want == Want::Select => self.enter(),
                 Some(_) => return Err(m!("Incomplete, still asking: {}", self.prompt()).to_string()),
                 None => break,
             }

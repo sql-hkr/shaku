@@ -102,20 +102,32 @@ pub fn oops(io: &mut Io) -> Res {
 pub fn move_(io: &mut Io) -> Res {
     let ids = io.select(m!("Select objects"))?;
     let a = io.point(m!("Specify base point"))?;
-    let b = io.point_from(m!("Specify target point"), a)?;
-    transform(io, &ids, &Transform::translate(b - a), false);
+    let d = io.displacement(a)?;
+    transform(io, &ids, &Transform::translate(d), false);
     Ok(())
+}
+
+fn on_one_another() -> Stop {
+    Stop::Fail(m!("That would put objects on one another"))
 }
 
 pub fn copy(io: &mut Io) -> Res {
     let ids = io.select(m!("Select objects"))?;
     let a = io.point(m!("Specify base point"))?;
+    let Input::Point(mut b) = io.target(a).undo().get()? else {
+        if a == Vec2::ZERO {
+            return Err(on_one_another());
+        }
+        transform(io, &ids, &Transform::translate(a), true);
+        return Ok(());
+    };
     loop {
-        match io.ask(Want::Point, m!("Specify target point")).base(a).enter().undo().get()? {
-            Input::Point(b) => transform(io, &ids, &Transform::translate(b - a), true),
+        transform(io, &ids, &Transform::translate(b - a), true);
+        io.keep();
+        b = match io.ask(Want::Point, m!("Specify target point")).base(a).enter().undo().get()? {
+            Input::Point(b) => b,
             _ => return Ok(()),
         };
-        io.keep();
     }
 }
 
@@ -381,9 +393,9 @@ pub fn stretch(io: &mut Io) -> Res {
         Input::Point(p) => p,
         _ => io.point(m!("Specify base point"))?,
     };
-    let b = io.point_from(m!("Specify target point"), a)?;
+    let d = io.displacement(a)?;
     for i in ids {
-        if let Some(k) = io.doc.get(i).map(|e| edit::stretch(&e.kind, &w, b - a)) {
+        if let Some(k) = io.doc.get(i).map(|e| edit::stretch(&e.kind, &w, d)) {
             io.doc.set_kind(i, k);
         }
     }
@@ -403,8 +415,25 @@ pub fn array(io: &mut Io) -> Res {
         let ny = io.num(m!("Number of rows"), 1.0)?.round().max(1.0);
         let nx = io.num(m!("Number of columns"), 3.0)?.round().max(1.0);
         too_many(nx * ny)?;
-        let dy = if ny > 1.0 { io.ask(Want::Num, m!("Row spacing")).num(0.0)? } else { 0.0 };
-        let dx = if nx > 1.0 { io.ask(Want::Num, m!("Column spacing")).num(0.0)? } else { 0.0 };
+        let (mut dx, mut dy) = (None, 0.0);
+        if ny > 1.0 {
+            match io.ask(Want::Num, m!("Row spacing, or first corner of a cell")).get()? {
+                Input::Num(n) => dy = n,
+                Input::Point(a) => {
+                    let d = io.ask(Want::Point, m!("Specify opposite corner")).base(a).rubber(Rubber::Rect).point()? - a;
+                    (dx, dy) = (Some(d.x), d.y);
+                }
+                _ => {}
+            }
+        }
+        let dx = match dx {
+            Some(d) => d,
+            None if nx > 1.0 => io.ask(Want::Num, m!("Column spacing")).num(0.0)?,
+            None => 0.0,
+        };
+        if nx > 1.0 && dx == 0.0 || ny > 1.0 && dy == 0.0 {
+            return Err(on_one_another());
+        }
         for r in 0..ny as i64 {
             for c in 0..nx as i64 {
                 if (r, c) != (0, 0) {
@@ -414,17 +443,42 @@ pub fn array(io: &mut Io) -> Res {
         }
         return Ok(());
     }
-    let c = io.point(m!("Specify center point"))?;
-    let n = io.num(m!("Number of items"), 6.0)?.round().max(2.0);
-    too_many(n)?;
+    // AutoCAD goes by the last object: the centre of a circle, the start of a line, the place of a block. That is the first grip.
+    let mut base = ids.last().and_then(|i| io.doc.get(*i)?.kind.grips().first().copied()).unwrap_or_default();
+    let c = loop {
+        match io.ask(Want::Point, m!("Specify center point")).key("B", "Base point").get()? {
+            Input::Point(p) => break p,
+            _ => base = io.ask(Want::Point, m!("Specify base point")).still().point()?,
+        }
+    };
+    let n = match io.ask(Want::Num, m!("Number of items (Enter: as many as fit)")).enter().measure()? {
+        Input::Num(n) => Some(n.round().max(2.0)),
+        _ => None,
+    };
     let fill = io.angle(m!("Angle to fill"), TAU, None)?;
-    let turn = io.yes(m!("Rotate arrayed objects?"), true)?;
     let full = (fill.abs() - TAU).abs() < 1e-9;
-    let step = fill / if full { n } else { n - 1.0 };
-    let mid = ids.iter().filter_map(|i| io.doc.get(*i)).fold(BBox::EMPTY, |b, e| b.union(&io.doc.bbox_of(&e.kind))).center();
+    let between = if n.is_none() || fill == 0.0 { Some(io.ask(Want::Angle, m!("Angle between items")).base(c).angle(0.0)?) } else { None };
+    let (n, step) = match (n, between) {
+        (Some(n), Some(a)) => (n, a),
+        (Some(n), None) => (n, fill / if full { n } else { n - 1.0 }),
+        // The direction is that of the angle to fill.
+        (None, a) => {
+            let a = positive(a.unwrap_or(0.0).abs())?;
+            ((fill.abs() / a + 1e-9).floor() + if full { 0.0 } else { 1.0 }, a.copysign(fill))
+        }
+    };
+    if n < 2.0 {
+        return Err(Stop::Fail(m!("No copy fits into that angle")));
+    }
+    too_many(n)?;
+    let turn = io.yes(m!("Rotate arrayed objects?"), true)?;
+    let back = |i: i64| (step * i as f64 / TAU - (step * i as f64 / TAU).round()).abs() < 1e-9;
+    if (1..n as i64).any(back) || !turn && base.near(c, 1e-9) {
+        return Err(on_one_another());
+    }
     for i in 1..n as i64 {
         let r = Transform::rotate(step * i as f64).about(c);
-        let t = if turn { r } else { Transform::translate(r.apply(mid) - mid) };
+        let t = if turn { r } else { Transform::translate(r.apply(base) - base) };
         transform(io, &ids, &t, true);
     }
     Ok(())
