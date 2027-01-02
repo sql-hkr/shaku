@@ -539,9 +539,7 @@ impl App {
                 if let Some(k) = r.unit_scale {
                     t.s.info(m!("Converted to millimetres (factor {})", k));
                 }
-                if !r.is_clean() {
-                    t.s.error(m!("Not carried over: {}", files::skipped(&r)));
-                }
+                files::warnings(&r).into_iter().for_each(|m| t.s.error(m));
                 if !lost.is_empty() {
                     t.s.error(m!("Attached drawings not found, shown as they were: {}", lost.join(", ")));
                 }
@@ -772,9 +770,7 @@ impl App {
                 t.places.reset();
                 t.against.iter_mut().for_each(Against::stale);
                 t.s.info(m!("Reloaded {}", p.display()));
-                if !r.is_clean() {
-                    t.s.error(m!("Not carried over: {}", files::skipped(&r)));
-                }
+                files::warnings(&r).into_iter().for_each(|m| t.s.error(m));
                 t.stamp = now;
             }
         }

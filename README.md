@@ -87,6 +87,7 @@ sudo apt install ./target/shaku-*.deb
 
 JWC (Jw_cad for DOS) and DWG of AutoCAD 2007 to 2009 are not supported. Convert JWC to JWW with Jw_cad, and DWG to DXF or a newer DWG.
 Objects that cannot be read are reported by kind and number. They stay in the file until you save over it, so Shaku names them again and asks first.
+JWW files of version 6.00 and 7.00 were tried with Jw_cad. Shaku opens others too, and says that they have not been tried.
 JWW files are written for Jw_cad 6 and later. If a text has characters such as `é` or emoji, they are written the way Jw_cad 10 does, and Shaku says so.
 
 ## Autosave

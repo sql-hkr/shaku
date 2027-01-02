@@ -228,6 +228,22 @@ fn a_file_that_is_cut_off_says_so() {
     assert!(s.contains("Not carried over: the end of the file"), "{s}");
 }
 
+#[test]
+fn a_jww_version_nobody_tried_says_so() {
+    let mut t = T::new("version");
+    t.ok("draw", json!({"commands": "LINE 0,0 50,0"}));
+    t.ok("save", json!({"path": "a.jww"}));
+    let file = t.dir.join("root/a.jww");
+    let mut b = std::fs::read(&file).unwrap();
+    assert!(!t.ok("open", json!({"path": "a.jww"})).contains("tried"));
+    b[8..12].copy_from_slice(&1999u32.to_le_bytes());
+    std::fs::write(&file, b).unwrap();
+    let s = t.ok("open", json!({"path": "a.jww"}));
+    assert!(s.contains("version 19.99") && s.contains("1 object"), "{s}");
+    let s = t.ok("draw", json!({"commands": "XATTACH \"a.jww\" 0,0 1"}));
+    assert!(s.contains("version 19.99"), "{s}");
+}
+
 /// What could not be read is in the file until it is saved over.
 #[test]
 fn saving_over_says_what_goes() {

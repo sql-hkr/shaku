@@ -561,9 +561,7 @@ impl Server {
         self.set(doc, Some(p), loss);
         self.stamp = stamp;
         let mut s = say::summary(&self.session.doc);
-        if !r.is_clean() {
-            s += &format!("\nNot carried over: {}", files::skipped(&r));
-        }
+        files::warnings(&r).iter().for_each(|m| s += &format!("\n{m}"));
         if !lost.is_empty() {
             s += &format!("\nAttached drawings not found, shown as they were: {}", lost.join(", "));
         }

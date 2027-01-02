@@ -113,7 +113,7 @@ Dependencies go one way only, from top to bottom.
 | Format | Read | Write | Notes |
 |---|:-:|:-:|---|
 | `.shaku` | ✓ | ✓ | Shaku's own format (JSON). Nothing is lost |
-| `.jww` | ✓ | ✓ | Reads Ver. 3 to 7 and later, writes the format of Ver. 6.00, or 7.00 for pictures and Unicode |
+| `.jww` | ✓ | ✓ | Reads Ver. 3 to 7 and later, tried with real files of 6.00 and 7.00. Writes the format of Ver. 6.00, or 7.00 for pictures and Unicode |
 | `.dxf` | ✓ | ✓ | Reads ASCII and binary, from R12. Writes 2007 (UTF-8) and R12 (Shift_JIS) |
 | `.dwg` | ✓ | – | AutoCAD 2000 to 2006 and 2010 onwards, not 2007 to 2009 |
 | `.svg` `.pdf` `.png` | – | ✓ | For printing and sharing. Text becomes outlines |
@@ -121,6 +121,8 @@ Dependencies go one way only, from top to bottom.
 ### How JWW is mapped
 
 - The binary is an MFC `CArchive`. Objects and classes share one running number: `0xFFFF` = a new class, `0x8000|n` = a class seen before.
+- The layout depends on the version of the file. Real files were read only of 6.00 and 7.00 (`TRIED`). Others are read by the published description,
+  and Shaku says so, because a wrong number in a drawing does not show. Add a version there once a real file of it was compared with Jw_cad.
 - Coordinates are **paper sizes** (mm on paper, with the origin in the middle of the sheet). Reading multiplies them by the
   scale of the layer group to get the real size, and writing divides them again.
   Drawings made in Shaku have their origin at the lower left of the sheet, so writing moves them to its middle (`Settings::sheet`).

@@ -157,10 +157,11 @@ fn attach(s: &mut Session, p: &Path, at: Vec2, k: f64) -> Result<Msg, String> {
         attach_block(d, &other, &name, source);
         d.add(Kind::Insert(Insert { sx: k, sy: k, ..Insert::new(name.clone(), at) }))
     });
-    if !r.is_clean() {
-        return Ok(m!("Attached {} ({} objects). Not carried over: {}", name, n, skipped(&r)));
+    let more: Vec<String> = warnings(&r).iter().map(|m| m.to_string()).collect();
+    if more.is_empty() {
+        return Ok(m!("Attached {} ({} objects)", name, n));
     }
-    Ok(m!("Attached {} ({} objects)", name, n))
+    Ok(m!("Attached {} ({} objects). {}", name, n, more.join(" / ")))
 }
 
 fn place_picture(s: &mut Session, p: &Path, at: Vec2, w: f64) -> Result<Msg, String> {
@@ -216,9 +217,11 @@ fn spaced(s: &str) -> String {
     v.join(" ")
 }
 
-/// `{type: count}` as readable text.
-pub fn skipped(r: &Report) -> String {
-    listed(&r.skipped)
+/// What to know about a drawing just read, besides its unit.
+pub fn warnings(r: &Report) -> Vec<Msg> {
+    let version = |v: u32| m!("JWW files of version {} have not been tried. Compare the drawing with Jw_cad", format!("{}.{:02}", v / 100, v % 100));
+    let skipped = (!r.is_clean()).then(|| m!("Not carried over: {}", listed(&r.skipped)));
+    r.untried.map(version).into_iter().chain(skipped).collect()
 }
 
 fn listed(what: &BTreeMap<String, usize>) -> String {
