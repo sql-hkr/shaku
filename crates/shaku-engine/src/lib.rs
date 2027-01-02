@@ -215,8 +215,10 @@ pub struct Session {
     previous: BTreeSet<Id>,
     /// The selected objects answer the first question for objects, whenever it comes.
     given: bool,
-    /// Selected by the last change, not by hand.
+    /// Selected by or for the last command, not for the next one.
     left: BTreeSet<Id>,
+    /// What was selected before each step of this selection.
+    steps: Vec<BTreeSet<Id>>,
     pub log: Vec<Line>,
     active: Option<Active>,
     done: Option<adjust::Done>,
@@ -289,6 +291,11 @@ impl Session {
             "REDO" => return self.redo(),
             _ => {}
         }
+        // What a command has left selected nobody has chosen. Only AGAIN is about the last change.
+        if cmd.name != "AGAIN" && self.selection.is_subset(&self.left) {
+            self.put_aside();
+        }
+        self.steps.clear();
         self.last_command = Some(cmd);
         // The first question is a formality until the command has been run.
         let ask = Ask {
@@ -317,12 +324,23 @@ impl Session {
     /// From the menu of the selected objects: they are what the command is about, even if it asks for something else first,
     /// or for one object that is pointed at. The words are answered before that.
     pub fn start_on(&mut self, cmd: &'static Command, words: &str) {
+        self.claim();
         self.start(cmd);
         for w in words.split_whitespace() {
             self.submit(w);
         }
         self.given = self.active.as_ref().is_some_and(|a| !a.inputs.iter().any(|i| matches!(i, Input::Ids(_))));
         self.give();
+    }
+    /// What is selected is meant for the next command, even if a command has left it so.
+    pub fn claim(&mut self) {
+        self.left.clear();
+    }
+    /// Nothing is selected then, but it is still there as P.
+    fn put_aside(&mut self) {
+        if !self.selection.is_empty() {
+            self.previous = std::mem::take(&mut self.selection);
+        }
     }
     fn give(&mut self) {
         let Some(a) = self.ask().filter(|_| self.given) else { return };
@@ -383,6 +401,8 @@ impl Session {
         self.snap_once = None;
         self.guides.clear();
         let Some(a) = self.active.take() else { return };
+        // That was for this command.
+        self.left = self.selection.clone();
         if a.keep {
             let changed = self.doc.commit();
             self.finished(a, changed);
@@ -415,7 +435,6 @@ impl Session {
             self.env.again = Some(a.into());
         }
         self.done = done.filter(|d| adjust::Done::wanted(d.cmd));
-        self.left.clear();
     }
 
     /// Run the active command from the start with all its inputs.
@@ -430,7 +449,7 @@ impl Session {
         let p = prof::span(a.cmd.name);
         let r = (a.cmd.run)(&mut io);
         drop(p);
-        let (ask, asked, said, requests, select, keep, last) = (io.ask, io.asked, io.said, io.requests, io.select, io.keep, io.last);
+        let (ask, asked, said, requests, select, chosen, keep, last) = (io.ask, io.asked, io.said, io.requests, io.select, io.chosen, io.keep, io.last);
         a.inside = io.inside;
         for m in said.iter().skip(a.said) {
             self.log.push(Line::Info(m.to_string()));
@@ -454,9 +473,7 @@ impl Session {
                 self.requests.extend(requests);
                 self.selection = select.unwrap_or_default().into_iter().collect();
                 self.tidy();
-                if self.done.is_some() {
-                    self.left = self.selection.clone();
-                }
+                self.left = if chosen { BTreeSet::new() } else { self.selection.clone() };
             }
         }
     }
@@ -473,19 +490,37 @@ impl Session {
         };
         if let Some(a) = &mut self.active {
             a.inputs.push(i);
+            let second = a.inputs.iter().any(|i| matches!(i, Input::Ids(_)));
             self.replay();
+            // A second selection starts with nothing.
+            if second && self.ask().is_some_and(|a| a.want == Want::Select) {
+                self.selection.clear();
+                self.steps.clear();
+            }
             self.give();
         }
     }
 
-    /// Take back the last input of the running command.
+    /// Take back the last step of a selection, or the last input of the running command.
     pub fn step_back(&mut self) {
         if self.middle.take().is_some() {
             return;
         }
+        if let Some((crossing, first)) = self.window {
+            self.window = first.map(|_| (crossing, None));
+            return;
+        }
+        if self.ask().is_some_and(|a| a.want == Want::Select)
+            && let Some(s) = self.steps.pop()
+        {
+            self.selection = s;
+            return;
+        }
         let Some(a) = &mut self.active else { return self.undo() };
-        if a.inputs.pop().is_none() {
-            return self.info(m!("Nothing to undo"));
+        match a.inputs.pop() {
+            None => return self.info(m!("Nothing to undo")),
+            Some(Input::Ids(v)) => self.selection = v.into_iter().collect(),
+            _ => {}
         }
         self.replay();
     }
@@ -758,9 +793,20 @@ impl Session {
     /// Add to the selection (or remove from it).
     /// Groups go as a whole.
     pub fn toggle(&mut self, ids: &[Id], add: bool) {
+        let before = self.selection.clone();
+        self.change(ids, add);
+        self.step(before);
+    }
+    /// Remember what `U` goes back to.
+    fn step(&mut self, before: BTreeSet<Id>) {
+        if before != self.selection && self.ask().is_some_and(|a| a.want == Want::Select) {
+            self.steps.push(before);
+        }
+    }
+    fn change(&mut self, ids: &[Id], add: bool) {
         // What a command has left selected shows what it did. Picking begins anew, or `.` would change those objects again.
         let left = std::mem::take(&mut self.left);
-        if add && self.command().is_none() && left == self.selection {
+        if add && self.command().is_none() && self.selection.is_subset(&left) {
             self.selection.clear();
         }
         let groups: BTreeSet<u32> = ids.iter().filter_map(|i| self.doc.get(*i)?.props.group).collect();
@@ -784,10 +830,6 @@ impl Session {
             a.over = again::around(&self.doc, &ids);
         }
         self.answer(Input::Ids(ids));
-        // A second selection starts with nothing.
-        if self.ask().is_some_and(|a| a.want == Want::Select) {
-            self.selection.clear();
-        }
     }
 
     pub fn enter(&mut self) {
@@ -941,6 +983,7 @@ impl Session {
             }
             return;
         }
+        let before = self.selection.clone();
         let ids: Vec<Id> = match w.to_uppercase().as_str() {
             "ALL" => d.iter().filter(|(i, e)| d.can_change(*i, e)).map(|(i, _)| i).collect(),
             "L" | "LAST" => d.last_id().filter(|i| d.get(*i).is_some_and(|e| d.is_visible(*i, e))).into_iter().collect(),
@@ -961,10 +1004,11 @@ impl Session {
             },
         };
         if ids.is_empty() {
-            return self.error(m!("Nothing there"));
+            self.error(m!("Nothing there"));
         }
         // By its number one object alone, even out of a group.
-        if w.starts_with('#') { self.selection.extend(ids) } else { self.toggle(&ids, true) }
+        if w.starts_with('#') { self.selection.extend(ids) } else { self.change(&ids, true) }
+        self.step(before);
     }
 }
 

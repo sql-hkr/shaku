@@ -166,6 +166,7 @@ fn run(app: &mut App, name: &'static str, words: &str) {
         if matches!(name, "DIMCONTINUE" | "DIMBASELINE") {
             s.env.last_dim = s.selection.first().copied();
         }
+        s.claim();
         return app.run(name);
     }
     app.config.uses(name);

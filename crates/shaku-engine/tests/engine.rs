@@ -1745,6 +1745,103 @@ fn commands_started_on_the_selected_object() {
 }
 
 #[test]
+fn a_command_takes_only_what_was_chosen_for_it() {
+    let lines = "LINE 0,0 10,0\nLINE 0,50 10,50\nLINE 0,90 10,90";
+    let type_in = |s: &mut Session, words: &[&str]| words.iter().for_each(|w| s.submit(w));
+    let left = |s: &Session| s.doc.iter().map(|x| x.0).collect::<Vec<_>>();
+    let asks = |s: &Session| s.ask().is_some_and(|a| a.want == Want::Select) && s.selection.is_empty();
+    for first in [&["ROTATE", "#1", "", "0,0", "90"][..], &["SCALE", "#1", "", "0,0", "2"], &["CHPROP", "#1", "", "C", "1", ""], &["GROUP", "#1,2", ""], &["LIST", "#1", ""], &["COPYCLIP", "#1", ""]] {
+        let mut s = run(lines);
+        type_in(&mut s, first);
+        assert!(s.command().is_none() && !s.selection.is_empty(), "{first:?}");
+        let was = s.selection.clone();
+        s.submit("ERASE");
+        assert!(asks(&s) && left(&s) == [1, 2, 3], "{first:?}");
+        // They can still be had.
+        s.submit("P");
+        assert_eq!(s.selection, was, "{first:?}");
+    }
+    // Ended with Escape or by another command, it was not for the next one either.
+    let mut s = run(lines);
+    type_in(&mut s, &["ROTATE", "#1", ""]);
+    s.cancel();
+    s.submit("E");
+    assert!(asks(&s));
+    type_in(&mut s, &["#2", "MOVE"]);
+    s.start(shaku_engine::find("ERASE").unwrap());
+    assert!(asks(&s) && left(&s) == [1, 2, 3]);
+    // A repeated command asks as well.
+    s.cancel();
+    type_in(&mut s, &["ROTATE", "#1", "", "0,0", "90", ""]);
+    assert!(asks(&s));
+    // What was chosen by hand, or with a command for that, is taken at once.
+    for how in ["SELECT #1 _", "QSELECT LA 0 _", "hand", "the same by hand"] {
+        let mut s = run(lines);
+        if how.starts_with("the same") {
+            type_in(&mut s, &["ROTATE", "#1", "", "0,0", "90"]);
+        }
+        if how.ends_with("hand") { s.toggle(&[1], true) } else { s.submit(how) }
+        let n = s.selection.len();
+        s.submit("ERASE");
+        assert!(s.command().is_none() && n > 0 && s.doc.len() == 3 - n, "{how}");
+    }
+    // So is what the menu and the keys for it are about, and by AGAIN.
+    let mut s = run(lines);
+    type_in(&mut s, &["ROTATE", "#1", "", "0,0", "90", "."]);
+    // Now upright, it turns around its middle, 0,5.
+    assert!(s.command().is_none() && matches!(s.doc.get(1).unwrap().kind, Kind::Line { b, .. } if at(b, -5., 5.)), "{:?}", s.doc.get(1));
+    s.start_on(shaku_engine::find("ERASE").unwrap(), "");
+    assert_eq!(left(&s), [2, 3]);
+}
+
+#[test]
+fn a_selection_is_taken_back_step_by_step() {
+    let lines = "LINE 0,0 10,0\nLINE 0,50 10,50\nLINE 0,90 10,90\nGROUP #2 #3 _";
+    let after = |words: &str| run(&format!("{lines}\n{words}")).doc.iter().map(|x| x.0).collect::<Vec<_>>();
+    assert_eq!(after("ERASE #1 #2 U _"), [2, 3]);
+    assert_eq!(after("ERASE #1 ALL U _"), [2, 3]);
+    assert_eq!(after("ERASE #1 INV U _"), [2, 3]);
+    assert_eq!(after("ERASE #1 W -1,40 11,99 U _"), [2, 3]);
+    // The first corner goes before what is selected already. Then the window does.
+    assert_eq!(after("ERASE #1 W 99,99 U -1,40 11,99 _"), [0; 0]);
+    assert_eq!(after("ERASE #1 W U #2 _"), [3]);
+    // What changed nothing is no step.
+    assert_eq!(after("ERASE #2 #1 #1 U _"), [1, 3]);
+    let mut s = run(lines);
+    let sel = |s: &Session| s.selection.iter().copied().collect::<Vec<_>>();
+    for w in ["BLOCK", "X", "0,0"] {
+        s.submit(w);
+    }
+    // A group is one step. Taken out again is one, too.
+    s.click(vec2(5., 50.));
+    s.toggle(&[1], true);
+    s.toggle(&[2], false);
+    assert_eq!(sel(&s), [1]);
+    for was in [&[1, 2, 3][..], &[2, 3], &[]] {
+        s.submit("U");
+        assert_eq!(sel(&s), was);
+        assert_eq!(s.ask().unwrap().want, Want::Select, "the base point stays");
+    }
+    s.submit("U");
+    assert_eq!(s.ask().unwrap().want, Want::Point);
+    // Back from a later question, and from the second of two selections.
+    for w in ["'", "ROTATE", "#1", "#2", ""] {
+        s.submit(w);
+    }
+    s.step_back();
+    assert_eq!(sel(&s), [1, 2]);
+    s.submit("U");
+    assert_eq!(sel(&s), [1]);
+    for w in ["'", "DRAWORDER", "#1", "", "A"] {
+        s.submit(w);
+    }
+    assert!(sel(&s).is_empty() && s.ask().unwrap().want == Want::Select);
+    s.submit("U");
+    s.step_back();
+    assert_eq!(sel(&s), [1]);
+}
+
+#[test]
 fn the_unit_changes_what_numbers_mean() {
     // 5000 of the file are metres now, so 5,000,000 mm here.
     let mut s = run("LINE 0,0 5000,0\nDIM 0,0 5000,0 2500,800\nSYMBOL SEQ_A 1000,1000\n\nVIEW W a 0,0 10,10\nLAYOUT N S\nLAYOUT S S\nMVIEW S 100 10,10 110,60\nMODEL\nINSUNITS 6");

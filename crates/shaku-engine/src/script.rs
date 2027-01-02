@@ -228,9 +228,7 @@ impl Session {
     fn line(&mut self, n: usize, line: &str, ran: &mut Ran) -> Result<(), Failed> {
         self.cancel();
         // What a line does must not depend on what the last one left selected; that is still there as P.
-        if !self.selection.is_empty() {
-            self.previous = std::mem::take(&mut self.selection);
-        }
+        self.put_aside();
         let mut words = split(line);
         let label = words.first().and_then(|w| w.strip_suffix(':')).filter(|l| !l.is_empty()).map(String::from);
         if label.is_some() {
