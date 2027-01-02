@@ -860,9 +860,15 @@ impl Spline {
         }
     }
 
-    /// Pulled towards the points in between, through the first and the last.
-    pub fn controlled(pts: &[Vec2]) -> Option<Spline> {
+    /// Pulled towards the points in between, through the first and the last. A closed one passes by all of them.
+    pub fn controlled(pts: &[Vec2], closed: bool) -> Option<Spline> {
         let n = pts.len();
+        if closed && n > 2 {
+            let ctrl: Vec<Vec2> = pts.iter().chain(&pts[..3]).copied().collect();
+            let round = Spline { degree: 3, knots: (0..n + 7).map(|i| i as f64).collect(), ctrl, weights: vec![] };
+            // Cut at its start, as other programs expect the ends of a spline to lie on it.
+            return Some(round.sub(0.0, 1.0)).filter(|s| s.is_valid());
+        }
         if n < 2 {
             return None;
         }

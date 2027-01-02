@@ -436,7 +436,7 @@ pub fn spline(io: &mut Io) -> Res {
             Input::Key(_) => {}
             _ => return Ok(()),
         }
-        let made = if free { Spline::controlled(&p) } else { Spline::through(&p, closed) };
+        let made = if free { Spline::controlled(&p, false) } else { Spline::through(&p, closed) };
         if let Some(s) = made {
             match id {
                 Some(i) => io.doc.set_kind(i, Kind::Spline(s)),

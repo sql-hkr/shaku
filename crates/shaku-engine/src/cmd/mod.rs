@@ -194,7 +194,7 @@ pub static COMMANDS: &[Command] = &[
     c("ARRAY", &["AR", "配列", "配列複写"], Modify, "Array", "select _ R rows columns row_spacing column_spacing | select _ P center count angle Y|N", modify::array),
     c("BREAK", &["BR", "部分削除"], Modify, "Break", "pick second_point | pick F first_point second_point", modify::break_),
     c("JOIN", &["J", "結合", "連結"], Modify, "Join", "select _", modify::join),
-    c("PEDIT", &["PE", "ポリライン編集"], Modify, "Edit polyline", "pick C|O|J select _|W width|S|D|R … (S spline, D straight, R reverse) | pick E vertex M|I point | pick E vertex R|S", reshape::pedit),
+    c("PEDIT", &["PE", "ポリライン編集"], Modify, "Edit polyline", "pick C|O|J select _|W width|S|D|R … (S spline, D straight, R reverse) | pick E vertex M|I point | pick E vertex D|S", reshape::pedit),
     c("LENGTHEN", &["LEN", "長さ変更"], Modify, "Lengthen", "DE delta | P percent | T total | DY, then pick_near_end …", reshape::lengthen),
     c("REVERSE", &["方向反転"], Modify, "Reverse", "select _", reshape::reverse),
     c("BLEND", &["ブレンド曲線"], Modify, "Blend curves", "pick_near_end pick_near_end", reshape::blend),

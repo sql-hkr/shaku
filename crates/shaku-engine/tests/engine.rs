@@ -108,6 +108,31 @@ fn modifying() {
 }
 
 #[test]
+fn corners_and_joints_become_what_one_expects() {
+    // The last object, on the layer of the two lines or, if they differ, on the current one.
+    let layer = |second: &str, now: &str, cmd: &str| {
+        let s = run(&format!("LAYER M a\nLINE 0,0 10,0 _\nLAYER M {second}\nLINE 10,0 10,10 _\nLAYER M {now}\n{cmd} #1 #2"));
+        let (_, e) = s.doc.iter().last().unwrap();
+        assert_eq!(s.doc.len(), 3);
+        s.doc.tables().layer(e.props.layer).name.to_string()
+    };
+    for cmd in ["FILLET R 2", "CHAMFER D 2 2"] {
+        assert_eq!(layer("a", "c", cmd), "a");
+        assert_eq!(layer("b", "b", cmd), "b");
+        assert_eq!(layer("b", "a", cmd), "a");
+        assert_eq!(layer("b", "c", cmd), "c");
+    }
+
+    let s = run("LINE 0,0 5,0 _\nLINE 7,0 9,0 _\nJOIN ALL _");
+    assert_eq!(kinds(&s), [Kind::Line { a: vec2(0., 0.), b: vec2(9., 0.) }]);
+    let quarters = "ARC C 0,0 10,0 A 90\nARC C 0,0 0,10 A 90\nARC C 0,0 -10,0 A 90\nARC C 0,0 0,-10 A 90\nJOIN ALL _";
+    let k = kinds(&run(quarters));
+    assert!(matches!(k[..], [Kind::Circle { c, r }] if at(c, 0., 0.) && close(r, 10.)), "{k:?}");
+    // Parallels and lines with a corner apart stay as they are.
+    assert!(Session::default().script("LINE 0,0 5,0 _\nLINE 7,1 9,1 _\nJOIN ALL _").is_err());
+}
+
+#[test]
 fn annotations() {
     let s = run("TEXT J M 10,10 5 0 \"図面 A\"\nDIMLINEAR 0,0 100,30 50,60\nDIMCONTINUE 150,0\nLINE 0,0 50,0\nLINE 0,0 0,50\nDIMANGULAR #4 #5 20,20\nLEADER 0,0 10,10 _ \"note\"\nFRAME \"題\" \"D-1\" _");
     let labels: Vec<String> = kinds(&s).iter().filter_map(|k| if let Kind::Dimension(d) = k { Some(d.label()) } else { None }).collect();
@@ -1253,14 +1278,27 @@ fn lengths_and_vertices() {
     assert!(p.closed && p.width == 2.0);
     let p = one("PLINE 0,0 10,0 10,10\nPEDIT #1 E 10,0 M 20,0 _");
     assert!(at(p.verts[1].p, 20., 0.));
-    let p = one("PLINE 0,0 10,0 10,10\nPEDIT #1 E 10,0 R _");
+    let p = one("PLINE 0,0 10,0 10,10\nPEDIT #1 E 10,0 D _");
     assert_eq!(p.verts.len(), 2);
+    // Regen in AutoCAD, which takes nothing away.
+    let p = one("PLINE 0,0 10,0 10,10\nPEDIT #1 E 10,0 R _");
+    assert_eq!(p.verts.len(), 3);
     let p = one("PLINE 0,0 10,0 10,10\nPEDIT #1 E 0,0 I 5,-5 _");
     assert!(p.verts.len() == 4 && at(p.verts[1].p, 5., -5.));
     let p = one("PLINE 0,0 10,0 10,10\nREVERSE #1 _");
     assert!(at(p.verts[0].p, 10., 10.));
     let s = run("LINE 0,0 10,0\nLINE 10,0 10,10\nPEDIT #1 J #2 _ _");
     assert!(s.doc.len() == 1 && matches!(&kinds(&s)[0], Kind::Polyline(p) if p.verts.len() == 3));
+
+    // The vertices only pull: (0,0) + 2 (10,20) + (20,0) over 4 in the middle.
+    let curve = |t: &str| if let Kind::Spline(p) = kinds(&run(t)).remove(0) { Kind::Spline(p) } else { panic!("{t}") };
+    let c = curve("PLINE 0,0 10,20 20,0\nPEDIT #1 S").curves().remove(0);
+    assert!(at(c.start(), 0., 0.) && at(c.point(0.5), 10., 10.) && at(c.end(), 20., 0.));
+    // A closed one passes by all of them: (0,0) + 4 (10,0) + (10,10) over 6 at its start.
+    let k = curve("RECTANG 0,0 10,10\nPEDIT #1 S");
+    let c = k.curves().remove(0);
+    assert!(k.is_closed() && at(c.start(), 50. / 6., 10. / 6.) && at(c.point(0.5), 10. / 6., 50. / 6.), "{c:?}");
+    assert!(Session::default().script("PLINE 0,0 10,0\nPEDIT #1 S").is_err());
 
     let s = run("LINE 0,0 10,0\nLINE 20,10 30,10\nBLEND 9,0 21,10");
     let Kind::Spline(b) = &kinds(&s)[2] else { panic!() };
