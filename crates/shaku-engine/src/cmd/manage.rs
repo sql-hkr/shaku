@@ -111,12 +111,17 @@ pub fn layer(io: &mut Io) -> Res {
             }
             // The value first, then the layers.
             "C" => {
-                let c = ask_color(io, Color::Aci(7))?;
+                let s = io.text(m!("Color (1-255, name, #rrggbb, BYLAYER)"), "7")?;
+                // `-1` is color 1 and turns the layers off.
+                let s = input::normalize(&s);
+                let on = !s.starts_with('-');
+                let c = color_named(s.strip_prefix('-').unwrap_or(&s))?;
                 if matches!(c, Color::ByLayer | Color::ByBlock) {
                     return Err(Stop::Fail(m!("A layer needs a color of its own")));
                 }
                 let ids = ask_layers(io)?;
-                with(io, &ids, |l| l.color = c);
+                with(io, &ids, |l| (l.color, l.visible) = (c, on));
+                tell_hidden(io, &ids);
             }
             "LT" | "L" => {
                 let LinetypeRef::Named(n) = ask_linetype(io)? else { return Err(Stop::Fail(m!("Unknown linetype: {}", "BYLAYER"))) };
@@ -131,6 +136,7 @@ pub fn layer(io: &mut Io) -> Res {
             "ON" | "OFF" => {
                 let ids = ask_layers(io)?;
                 with(io, &ids, |l| l.visible = k == "ON");
+                tell_hidden(io, &ids);
             }
             "F" => {
                 let ids = ask_layers(io)?;
@@ -149,13 +155,25 @@ pub fn layer(io: &mut Io) -> Res {
     }
 }
 
-/// New objects on a frozen layer could not be seen.
+/// New objects have to be seen: a layer that is off goes on, and a frozen one was put away on purpose.
 pub fn set_current(doc: &mut Document, id: LayerId) -> Result<(), i18n::Msg> {
     if doc.tables().layer(id).frozen {
         return Err(m!("A frozen layer cannot be made current: {}", doc.tables().layer(id).name));
     }
-    doc.tables_mut().current_layer = id;
+    let t = doc.tables_mut();
+    t.current_layer = id;
+    if let Some(l) = t.layers.get_mut(&id) {
+        l.visible = true;
+    }
     Ok(())
+}
+
+/// One may turn the current layer off, but what is drawn next cannot be seen.
+pub fn tell_hidden<'a>(io: &mut Io, changed: impl IntoIterator<Item = &'a LayerId>) {
+    let t = io.doc.tables();
+    if changed.into_iter().any(|i| *i == t.current_layer) && !t.layer(t.current_layer).visible {
+        io.say(m!("The current layer is hidden now"));
+    }
 }
 
 /// All but the current one.

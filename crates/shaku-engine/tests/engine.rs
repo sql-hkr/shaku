@@ -462,6 +462,45 @@ fn layers_by_pointing() {
 }
 
 #[test]
+fn the_current_layer_is_on() {
+    // Which one is current, whether A is on, and its color.
+    let state = |script: &str| {
+        let s = run(&format!("LAYER N A\nLAYER OFF A\n{script}"));
+        let t = s.doc.tables();
+        let a = t.layer(t.layer_by_name("A").unwrap());
+        (t.layer(t.current_layer).name.clone(), a.visible, a.color)
+    };
+    let is = |now: &str, on: bool, c: u8| (now.to_string(), on, Color::Aci(c));
+    assert_eq!(state(""), is("0", false, 7));
+    assert_eq!(state("LAYER S A"), is("A", true, 7));
+    assert_eq!(state("LAYER M A"), is("A", true, 7));
+    assert_eq!(state("LAYER N A"), is("0", false, 7));
+    assert_eq!(state("LAYER C 1 A"), is("0", true, 1));
+    assert_eq!(state("LAYER ON A C -1 A"), is("0", false, 1));
+    assert_eq!(state("LAYER C －赤 A"), is("0", false, 1));
+    // Object 1 is on A. Chosen by its number, it makes its layer current.
+    let on_a = "LAYER S A\nLINE 0,0 5,0\nLAYER S 0\nLAYER OFF A\n";
+    assert_eq!(state(&format!("{on_a}LAYISO #1")), is("A", true, 7));
+    let s = run("LAYER N A\nLAYER OFF A\nLAYER S A\nLINE 0,0 5,0");
+    assert!(s.doc.is_visible(1, s.doc.get(1).unwrap()));
+
+    // Turned off afterwards it stays off, and one is told.
+    for off in ["LAYER OFF A", "LAYER C -1 A", "LAYOFF #1"] {
+        let s = run(&format!("LAYER M A\nLINE 0,0 5,0\n{off}"));
+        assert!(said(&s, "The current layer is hidden now"), "{off}");
+    }
+    for other in ["LAYER OFF A", "LAYER OFF 0 C 1 A"] {
+        let s = run(&format!("LAYER N A\n{other}"));
+        assert_eq!(said(&s, "The current layer is hidden now"), other.contains("OFF 0"), "{other}");
+    }
+    let mut s = run("LAYER M A");
+    for no in ["LAYER C - A", "LAYER C --1 A", "LAYER C -BYLAYER A", "LAYER C -256 A"] {
+        assert!(s.script(no).is_err(), "{no}");
+        s.cancel();
+    }
+}
+
+#[test]
 fn off_is_not_frozen() {
     // One line each on 0, a (off), b (frozen), c (locked).
     let start = "LINE 0,0 10,0\nLAYER M a\nLINE 0,5 10,5\nLAYER M b\nLINE 0,9 10,9\nLAYER M c\nLINE 0,12 10,12\nLAYER S 0\nLAYER OFF a\nLAYER F b\nLAYER LO c\n";
