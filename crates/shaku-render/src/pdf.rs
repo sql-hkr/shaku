@@ -153,7 +153,7 @@ fn pages(all: &[(&Document, Page)], look: Look, turn: bool) -> Vec<u8> {
             let (a, d) = ((c.min - page.origin) * (PT / page.scale), c.size() * (PT / page.scale));
             let _ = writeln!(p.s, "{:.3} {:.3} {:.3} {:.3} re W n", a.x, a.y, d.x, d.y);
         }
-        draw(doc, &page.options(), &mut p);
+        draw_page(doc, page, &mut p);
         bodies.push((if turn { (h, w) } else { (w, h) }, deflate(p.s.as_bytes())));
         (letters, forms, images) = (p.letters, p.forms, p.images);
     }

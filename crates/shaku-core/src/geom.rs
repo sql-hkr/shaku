@@ -219,6 +219,11 @@ impl BBox {
     pub fn intersects(&self, o: &BBox) -> bool {
         self.min.x <= o.max.x && o.min.x <= self.max.x && self.min.y <= o.max.y && o.min.y <= self.max.y
     }
+    /// What both have; empty if they do not touch.
+    pub fn common(&self, o: &BBox) -> BBox {
+        let b = BBox { min: vec2(self.min.x.max(o.min.x), self.min.y.max(o.min.y)), max: vec2(self.max.x.min(o.max.x), self.max.y.min(o.max.y)) };
+        if b.min.x > b.max.x || b.min.y > b.max.y { BBox::EMPTY } else { b }
+    }
     pub fn center(&self) -> Vec2 {
         self.min.mid(self.max)
     }

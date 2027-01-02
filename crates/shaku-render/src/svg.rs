@@ -26,6 +26,13 @@ impl Svg<'_> {
             self.s.push('Z');
         }
     }
+    /// Begins a group of which nothing shows outside of a box.
+    fn clip(&mut self, c: &BBox) {
+        self.clips += 1;
+        let _ = write!(self.s, "<clipPath id=\"c{}\"><path d=\"", self.clips);
+        self.path(c.corners().into_iter(), true);
+        let _ = write!(self.s, "\"/></clipPath><g clip-path=\"url(#c{})\">", self.clips);
+    }
 }
 
 impl Sink for Svg<'_> {
@@ -48,10 +55,7 @@ impl Sink for Svg<'_> {
         let at = p.at.map(|q| self.page.at(q));
         let (u, v) = (at[1] - at[0], at[2] - at[0]);
         if let Some(c) = p.clip {
-            self.clips += 1;
-            let _ = write!(self.s, "<clipPath id=\"c{}\"><path d=\"", self.clips);
-            self.path(c.corners().into_iter(), true);
-            let _ = write!(self.s, "\"/></clipPath><g clip-path=\"url(#c{})\">", self.clips);
+            self.clip(&c);
         }
         let _ = writeln!(
             self.s,
@@ -69,7 +73,10 @@ pub fn write(doc: &Document, page: &Page, look: Look) -> Vec<u8> {
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w:.3}mm\" height=\"{h:.3}mm\" viewBox=\"0 0 {w:.3} {h:.3}\">\n<rect width=\"100%\" height=\"100%\" fill=\"{}\"/>\n<g fill=\"none\" stroke-linecap=\"round\" stroke-linejoin=\"round\">",
         hex(look.background)
     );
-    draw(doc, &page.options(), &mut s);
-    s.s.push_str("</g>\n</svg>\n");
+    if let Some(c) = &page.clip {
+        s.clip(c);
+    }
+    draw_page(doc, page, &mut s);
+    s.s.push_str(if page.clip.is_some() { "</g></g>\n</svg>\n" } else { "</g>\n</svg>\n" });
     s.s.into_bytes()
 }

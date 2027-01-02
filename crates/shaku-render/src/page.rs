@@ -11,7 +11,7 @@ pub struct Page {
     pub origin: Vec2,
     /// The drawing did not fit at its own scale and was reduced.
     pub reduced: bool,
-    /// Nothing is drawn outside of this. PDF files and pictures only.
+    /// Nothing is drawn outside of this.
     pub clip: Option<BBox>,
 }
 
@@ -63,7 +63,8 @@ impl Page {
 
     /// The part of the drawing on the sheet.
     pub fn area(&self) -> BBox {
-        self.clip.unwrap_or(BBox { min: self.origin, max: self.origin + vec2(self.size.0, self.size.1) * self.scale })
+        let all = BBox { min: self.origin, max: self.origin + vec2(self.size.0, self.size.1) * self.scale };
+        self.clip.map_or(all, |c| c.common(&all))
     }
 
     pub fn options(&self) -> crate::Options {

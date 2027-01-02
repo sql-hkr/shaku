@@ -26,6 +26,41 @@ pub struct Placed {
     pub clip: Option<BBox>,
 }
 
+impl Placed {
+    /// Without the pixels that do not show in `b`, except two more at the edge, with which programs
+    /// mix the colours there.
+    pub fn within(&self, b: &BBox) -> Option<Placed> {
+        let (r, [o, x, y]) = (&self.raster, self.at);
+        let (w, h) = (r.width as f64, r.height as f64);
+        let (u, v) = ((x - o) * (1.0 / w), (y - o) * (1.0 / h));
+        let b = self.clip.map_or(*b, |c| c.common(b));
+        let det = u.cross(v);
+        if b.is_empty() || det == 0.0 || !b.intersects(&BBox::of([o, x, y, x + y - o])) {
+            return None;
+        }
+        let b = b.grow(2.0 * u.len().max(v.len()));
+        if b.contains_box(&BBox::of([o, x, y, x + y - o])) {
+            return Some(self.clone());
+        }
+        // The box as pixels, which a turned picture has more of than it shows.
+        let p = BBox::of(b.corners().map(|p| vec2((p - o).cross(v) / det, u.cross(p - o) / det)));
+        let (x0, x1, y0, y1) = (p.min.x.floor().clamp(0.0, w) as u32, p.max.x.ceil().clamp(0.0, w) as u32, p.min.y.floor().clamp(0.0, h) as u32, p.max.y.ceil().clamp(0.0, h) as u32);
+        if x0 >= x1 || y0 >= y1 {
+            return None;
+        }
+        let mut rgba = Vec::with_capacity((x1 - x0) as usize * (y1 - y0) as usize * 4);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = (y as usize * r.width as usize + x as usize) * 4;
+                let seen = b.contains(o + u * (x as f64 + 0.5) + v * (y as f64 + 0.5));
+                rgba.extend(if seen { &r.rgba[i..i + 4] } else { &[0; 4] });
+            }
+        }
+        let at = |x: u32, y: u32| o + u * x as f64 + v * y as f64;
+        Some(Placed { raster: Raster { width: x1 - x0, height: y1 - y0, rgba }.into(), at: [at(x0, y0), at(x1, y0), at(x0, y1)], clip: self.clip })
+    }
+}
+
 impl Raster {
     pub fn read(data: &[u8]) -> Option<Raster> {
         let mut plain = vec![];
@@ -159,6 +194,28 @@ mod tests {
         // The left half at 1:1, from 0 to 10.
         d.add(Kind::Viewport(Viewport { target: vec2(5., 5.), center: vec2(5., 5.), width: 10., height: 10., scale: 1., ..Viewport::fit(BBox::new(Vec2::ZERO, vec2(10., 10.)), &BBox::new(Vec2::ZERO, vec2(10., 10.))) }.into()));
         assert_eq!((at(&d, 2., 5.), at(&d, 18., 5.)), ([255, 0, 0], [255, 255, 255]));
+    }
+
+    #[test]
+    fn what_does_not_show_is_left_out() {
+        // 20 by 10 pixels of 1 by 1 at the origin. The number of each is its red and green.
+        let rgba = (0..10u8).flat_map(|y| (0..20u8).flat_map(move |x| [x, y, 9, 255])).collect();
+        let p = Placed { raster: Raster { width: 20, height: 10, rgba }.into(), at: [vec2(0., 10.), vec2(20., 10.), vec2(0., 0.)], clip: None };
+        let b = |x0: f64, y0: f64, x1: f64, y1: f64| BBox::new(vec2(x0, y0), vec2(x1, y1));
+        let all = p.within(&b(-5., -5., 25., 15.)).unwrap();
+        assert!(Arc::ptr_eq(&all.raster, &p.raster) && p.within(&b(21., 0., 30., 10.)).is_none());
+        // Columns 5 to 7 and rows 2 to 3 from the top, and two more on every side.
+        let q = p.within(&b(5., 6., 8., 8.)).unwrap();
+        assert_eq!((q.raster.width, q.raster.height, &q.raster.rgba[..4]), (7, 6, &[3, 0, 9, 255][..]));
+        assert!(q.at[0].near(vec2(3., 10.), 1e-9) && q.at[1].near(vec2(10., 10.), 1e-9) && q.at[2].near(vec2(3., 4.), 1e-9), "{q:?}");
+        // So does a viewport, and of a turned one the corners are emptied.
+        assert_eq!(Placed { clip: Some(b(5., 6., 8., 8.)), ..p.clone() }.within(&b(-5., -5., 25., 15.)).unwrap().raster, q.raster);
+        let t = Transform::rotate(std::f64::consts::FRAC_PI_4);
+        let q = Placed { at: p.at.map(|c| t.apply(c)), ..p.clone() }.within(&BBox::of([t.apply(vec2(10., 5.))]).grow(1.0)).unwrap();
+        let seen = q.raster.rgba.chunks(4).filter(|c| c[3] > 0).count();
+        // A square of 6 by 6 around the middle has 36 pixels; on its corner it needs 8.49 both ways.
+        assert!((30..=42).contains(&seen) && q.raster.width >= 9 && q.raster.rgba[3] == 0, "{seen} {:?}", q.raster);
+        assert!(q.at[0].mid(q.at[2] + (q.at[1] - q.at[0])).near(t.apply(vec2(10., 5.)), 1e-9));
     }
 
     #[test]
